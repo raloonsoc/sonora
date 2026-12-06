@@ -14,13 +14,19 @@ import (
 const createArtist = `-- name: CreateArtist :one
 INSERT INTO artists (name)
 VALUES ($1)
-RETURNING id, name, image_url
+RETURNING id, name, image_url, image_checked_at, deezer_id
 `
 
 func (q *Queries) CreateArtist(ctx context.Context, name string) (Artist, error) {
 	row := q.db.QueryRow(ctx, createArtist, name)
 	var i Artist
-	err := row.Scan(&i.ID, &i.Name, &i.ImageUrl)
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.ImageUrl,
+		&i.ImageCheckedAt,
+		&i.DeezerID,
+	)
 	return i, err
 }
 
@@ -35,31 +41,43 @@ func (q *Queries) DeleteArtist(ctx context.Context, id pgtype.UUID) error {
 }
 
 const getArtist = `-- name: GetArtist :one
-SELECT id, name, image_url FROM artists
+SELECT id, name, image_url, image_checked_at, deezer_id FROM artists
 WHERE id = $1
 `
 
 func (q *Queries) GetArtist(ctx context.Context, id pgtype.UUID) (Artist, error) {
 	row := q.db.QueryRow(ctx, getArtist, id)
 	var i Artist
-	err := row.Scan(&i.ID, &i.Name, &i.ImageUrl)
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.ImageUrl,
+		&i.ImageCheckedAt,
+		&i.DeezerID,
+	)
 	return i, err
 }
 
 const getArtistByName = `-- name: GetArtistByName :one
-SELECT id, name, image_url FROM artists
+SELECT id, name, image_url, image_checked_at, deezer_id FROM artists
 WHERE name = $1
 `
 
 func (q *Queries) GetArtistByName(ctx context.Context, name string) (Artist, error) {
 	row := q.db.QueryRow(ctx, getArtistByName, name)
 	var i Artist
-	err := row.Scan(&i.ID, &i.Name, &i.ImageUrl)
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.ImageUrl,
+		&i.ImageCheckedAt,
+		&i.DeezerID,
+	)
 	return i, err
 }
 
 const listArtists = `-- name: ListArtists :many
-SELECT DISTINCT artists.id, artists.name, artists.image_url FROM artists
+SELECT DISTINCT artists.id, artists.name, artists.image_url, artists.image_checked_at, artists.deezer_id FROM artists
 JOIN track_artists ON track_artists.artist_id = artists.id
 ORDER BY name
 `
@@ -73,7 +91,89 @@ func (q *Queries) ListArtists(ctx context.Context) ([]Artist, error) {
 	var items []Artist
 	for rows.Next() {
 		var i Artist
-		if err := rows.Scan(&i.ID, &i.Name, &i.ImageUrl); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.ImageUrl,
+			&i.ImageCheckedAt,
+			&i.DeezerID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listArtistsByIDs = `-- name: ListArtistsByIDs :many
+SELECT id, name, image_url, image_checked_at, deezer_id FROM artists
+WHERE id = ANY($1::uuid[])
+`
+
+func (q *Queries) ListArtistsByIDs(ctx context.Context, dollar_1 []pgtype.UUID) ([]Artist, error) {
+	rows, err := q.db.Query(ctx, listArtistsByIDs, dollar_1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Artist
+	for rows.Next() {
+		var i Artist
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.ImageUrl,
+			&i.ImageCheckedAt,
+			&i.DeezerID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listArtistsNeedingImage = `-- name: ListArtistsNeedingImage :many
+SELECT DISTINCT artists.id, artists.name, artists.image_url, artists.image_checked_at, artists.deezer_id FROM artists
+JOIN track_artists ON track_artists.artist_id = artists.id
+WHERE artists.image_checked_at IS NULL
+  AND (
+    $1::text IS NULL
+    OR artists.name > $1::text
+    OR (artists.name = $1::text AND artists.id > $2::uuid)
+  )
+ORDER BY artists.name, artists.id
+LIMIT $3
+`
+
+type ListArtistsNeedingImageParams struct {
+	AfterName pgtype.Text `json:"after_name"`
+	AfterID   pgtype.UUID `json:"after_id"`
+	PageSize  int32       `json:"page_size"`
+}
+
+func (q *Queries) ListArtistsNeedingImage(ctx context.Context, arg ListArtistsNeedingImageParams) ([]Artist, error) {
+	rows, err := q.db.Query(ctx, listArtistsNeedingImage, arg.AfterName, arg.AfterID, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Artist
+	for rows.Next() {
+		var i Artist
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.ImageUrl,
+			&i.ImageCheckedAt,
+			&i.DeezerID,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -85,20 +185,22 @@ func (q *Queries) ListArtists(ctx context.Context) ([]Artist, error) {
 }
 
 const searchArtists = `-- name: SearchArtists :many
-SELECT DISTINCT artists.id, artists.name, artists.image_url FROM artists
+SELECT DISTINCT artists.id, artists.name, artists.image_url, artists.image_checked_at, artists.deezer_id FROM artists
 JOIN track_artists ON track_artists.artist_id = artists.id
-WHERE artists.name ILIKE '%' || $1 || '%'
-ORDER BY name
-LIMIT $2
+WHERE $1::text = ''
+   OR artists.name ILIKE '%' || $1::text || '%'
+ORDER BY artists.name, artists.id
+LIMIT $3 OFFSET $2
 `
 
 type SearchArtistsParams struct {
-	Column1 pgtype.Text `json:"column_1"`
-	Limit   int32       `json:"limit"`
+	Query     string `json:"query"`
+	RowOffset int32  `json:"row_offset"`
+	RowLimit  int32  `json:"row_limit"`
 }
 
 func (q *Queries) SearchArtists(ctx context.Context, arg SearchArtistsParams) ([]Artist, error) {
-	rows, err := q.db.Query(ctx, searchArtists, arg.Column1, arg.Limit)
+	rows, err := q.db.Query(ctx, searchArtists, arg.Query, arg.RowOffset, arg.RowLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +208,13 @@ func (q *Queries) SearchArtists(ctx context.Context, arg SearchArtistsParams) ([
 	var items []Artist
 	for rows.Next() {
 		var i Artist
-		if err := rows.Scan(&i.ID, &i.Name, &i.ImageUrl); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.ImageUrl,
+			&i.ImageCheckedAt,
+			&i.DeezerID,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -115,6 +223,39 @@ func (q *Queries) SearchArtists(ctx context.Context, arg SearchArtistsParams) ([
 		return nil, err
 	}
 	return items, nil
+}
+
+const setArtistDeezerID = `-- name: SetArtistDeezerID :exec
+UPDATE artists
+SET deezer_id = $2
+WHERE id = $1
+`
+
+type SetArtistDeezerIDParams struct {
+	ID       pgtype.UUID `json:"id"`
+	DeezerID pgtype.Int8 `json:"deezer_id"`
+}
+
+func (q *Queries) SetArtistDeezerID(ctx context.Context, arg SetArtistDeezerIDParams) error {
+	_, err := q.db.Exec(ctx, setArtistDeezerID, arg.ID, arg.DeezerID)
+	return err
+}
+
+const setArtistImage = `-- name: SetArtistImage :exec
+UPDATE artists
+SET image_url = $2,
+    image_checked_at = NOW()
+WHERE id = $1
+`
+
+type SetArtistImageParams struct {
+	ID       pgtype.UUID `json:"id"`
+	ImageUrl string      `json:"image_url"`
+}
+
+func (q *Queries) SetArtistImage(ctx context.Context, arg SetArtistImageParams) error {
+	_, err := q.db.Exec(ctx, setArtistImage, arg.ID, arg.ImageUrl)
+	return err
 }
 
 const updateArtistImageURL = `-- name: UpdateArtistImageURL :exec

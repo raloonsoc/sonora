@@ -140,6 +140,18 @@ func (q *Queries) GetAlbumWithStats(ctx context.Context, id pgtype.UUID) (GetAlb
 	return i, err
 }
 
+const getLibraryLastModified = `-- name: GetLibraryLastModified :one
+SELECT COALESCE(MAX(created_at), NOW())::timestamptz AS last_modified
+FROM albums
+`
+
+func (q *Queries) GetLibraryLastModified(ctx context.Context) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, getLibraryLastModified)
+	var last_modified pgtype.Timestamptz
+	err := row.Scan(&last_modified)
+	return last_modified, err
+}
+
 const listAlbumsAlphabetical = `-- name: ListAlbumsAlphabetical :many
 SELECT
     albums.id, albums.title, albums.artist_id, albums.release_year, albums.cover_art_path, albums.created_at,
@@ -203,6 +215,70 @@ func (q *Queries) ListAlbumsAlphabetical(ctx context.Context, arg ListAlbumsAlph
 	return items, nil
 }
 
+const listAlbumsAlphabeticalByArtist = `-- name: ListAlbumsAlphabeticalByArtist :many
+SELECT
+    albums.id, albums.title, albums.artist_id, albums.release_year, albums.cover_art_path, albums.created_at,
+    COALESCE(SUM(tracks.duration_seconds), 0)::int AS duration_seconds,
+    COALESCE(SUM(tracks.play_count), 0)::int AS play_count,
+    COUNT(tracks.id)::int AS song_count,
+    COALESCE(MODE() WITHIN GROUP (ORDER BY tracks.genre), '')::text AS genre
+FROM albums
+JOIN artists ON artists.id = albums.artist_id
+LEFT JOIN tracks ON tracks.album_id = albums.id
+GROUP BY albums.id, artists.name
+ORDER BY artists.name, albums.title
+LIMIT $1 OFFSET $2
+`
+
+type ListAlbumsAlphabeticalByArtistParams struct {
+	Limit  int32 `json:"limit"`
+	Offset int32 `json:"offset"`
+}
+
+type ListAlbumsAlphabeticalByArtistRow struct {
+	ID              pgtype.UUID        `json:"id"`
+	Title           string             `json:"title"`
+	ArtistID        pgtype.UUID        `json:"artist_id"`
+	ReleaseYear     pgtype.Int4        `json:"release_year"`
+	CoverArtPath    string             `json:"cover_art_path"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	DurationSeconds int32              `json:"duration_seconds"`
+	PlayCount       int32              `json:"play_count"`
+	SongCount       int32              `json:"song_count"`
+	Genre           string             `json:"genre"`
+}
+
+func (q *Queries) ListAlbumsAlphabeticalByArtist(ctx context.Context, arg ListAlbumsAlphabeticalByArtistParams) ([]ListAlbumsAlphabeticalByArtistRow, error) {
+	rows, err := q.db.Query(ctx, listAlbumsAlphabeticalByArtist, arg.Limit, arg.Offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAlbumsAlphabeticalByArtistRow
+	for rows.Next() {
+		var i ListAlbumsAlphabeticalByArtistRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.ArtistID,
+			&i.ReleaseYear,
+			&i.CoverArtPath,
+			&i.CreatedAt,
+			&i.DurationSeconds,
+			&i.PlayCount,
+			&i.SongCount,
+			&i.Genre,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAlbumsByArtist = `-- name: ListAlbumsByArtist :many
 SELECT id, title, artist_id, release_year, cover_art_path, created_at FROM albums
 WHERE artist_id = $1
@@ -225,6 +301,308 @@ func (q *Queries) ListAlbumsByArtist(ctx context.Context, artistID pgtype.UUID) 
 			&i.ReleaseYear,
 			&i.CoverArtPath,
 			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAlbumsByGenre = `-- name: ListAlbumsByGenre :many
+SELECT
+    albums.id, albums.title, albums.artist_id, albums.release_year, albums.cover_art_path, albums.created_at,
+    COALESCE(SUM(tracks.duration_seconds), 0)::int AS duration_seconds,
+    COALESCE(SUM(tracks.play_count), 0)::int AS play_count,
+    COUNT(tracks.id)::int AS song_count,
+    COALESCE(MODE() WITHIN GROUP (ORDER BY tracks.genre), '')::text AS genre
+FROM albums
+LEFT JOIN tracks ON tracks.album_id = albums.id
+WHERE EXISTS (
+    SELECT 1 FROM tracks AS genre_tracks
+    WHERE genre_tracks.album_id = albums.id AND genre_tracks.genre = $1
+)
+GROUP BY albums.id
+ORDER BY albums.title
+LIMIT $2 OFFSET $3
+`
+
+type ListAlbumsByGenreParams struct {
+	Genre  string `json:"genre"`
+	Limit  int32  `json:"limit"`
+	Offset int32  `json:"offset"`
+}
+
+type ListAlbumsByGenreRow struct {
+	ID              pgtype.UUID        `json:"id"`
+	Title           string             `json:"title"`
+	ArtistID        pgtype.UUID        `json:"artist_id"`
+	ReleaseYear     pgtype.Int4        `json:"release_year"`
+	CoverArtPath    string             `json:"cover_art_path"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	DurationSeconds int32              `json:"duration_seconds"`
+	PlayCount       int32              `json:"play_count"`
+	SongCount       int32              `json:"song_count"`
+	Genre           string             `json:"genre"`
+}
+
+func (q *Queries) ListAlbumsByGenre(ctx context.Context, arg ListAlbumsByGenreParams) ([]ListAlbumsByGenreRow, error) {
+	rows, err := q.db.Query(ctx, listAlbumsByGenre, arg.Genre, arg.Limit, arg.Offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAlbumsByGenreRow
+	for rows.Next() {
+		var i ListAlbumsByGenreRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.ArtistID,
+			&i.ReleaseYear,
+			&i.CoverArtPath,
+			&i.CreatedAt,
+			&i.DurationSeconds,
+			&i.PlayCount,
+			&i.SongCount,
+			&i.Genre,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAlbumsByIDs = `-- name: ListAlbumsByIDs :many
+SELECT id, title, artist_id, release_year, cover_art_path, created_at FROM albums
+WHERE id = ANY($1::uuid[])
+`
+
+func (q *Queries) ListAlbumsByIDs(ctx context.Context, dollar_1 []pgtype.UUID) ([]Album, error) {
+	rows, err := q.db.Query(ctx, listAlbumsByIDs, dollar_1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Album
+	for rows.Next() {
+		var i Album
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.ArtistID,
+			&i.ReleaseYear,
+			&i.CoverArtPath,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAlbumsByYear = `-- name: ListAlbumsByYear :many
+SELECT
+    albums.id, albums.title, albums.artist_id, albums.release_year, albums.cover_art_path, albums.created_at,
+    COALESCE(SUM(tracks.duration_seconds), 0)::int AS duration_seconds,
+    COALESCE(SUM(tracks.play_count), 0)::int AS play_count,
+    COUNT(tracks.id)::int AS song_count,
+    COALESCE(MODE() WITHIN GROUP (ORDER BY tracks.genre), '')::text AS genre
+FROM albums
+LEFT JOIN tracks ON tracks.album_id = albums.id
+WHERE albums.release_year BETWEEN $1 AND $2
+GROUP BY albums.id
+ORDER BY albums.release_year DESC, albums.title
+LIMIT $3 OFFSET $4
+`
+
+type ListAlbumsByYearParams struct {
+	ReleaseYear   pgtype.Int4 `json:"release_year"`
+	ReleaseYear_2 pgtype.Int4 `json:"release_year_2"`
+	Limit         int32       `json:"limit"`
+	Offset        int32       `json:"offset"`
+}
+
+type ListAlbumsByYearRow struct {
+	ID              pgtype.UUID        `json:"id"`
+	Title           string             `json:"title"`
+	ArtistID        pgtype.UUID        `json:"artist_id"`
+	ReleaseYear     pgtype.Int4        `json:"release_year"`
+	CoverArtPath    string             `json:"cover_art_path"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	DurationSeconds int32              `json:"duration_seconds"`
+	PlayCount       int32              `json:"play_count"`
+	SongCount       int32              `json:"song_count"`
+	Genre           string             `json:"genre"`
+}
+
+func (q *Queries) ListAlbumsByYear(ctx context.Context, arg ListAlbumsByYearParams) ([]ListAlbumsByYearRow, error) {
+	rows, err := q.db.Query(ctx, listAlbumsByYear,
+		arg.ReleaseYear,
+		arg.ReleaseYear_2,
+		arg.Limit,
+		arg.Offset,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAlbumsByYearRow
+	for rows.Next() {
+		var i ListAlbumsByYearRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.ArtistID,
+			&i.ReleaseYear,
+			&i.CoverArtPath,
+			&i.CreatedAt,
+			&i.DurationSeconds,
+			&i.PlayCount,
+			&i.SongCount,
+			&i.Genre,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAlbumsFrequent = `-- name: ListAlbumsFrequent :many
+SELECT
+    albums.id, albums.title, albums.artist_id, albums.release_year, albums.cover_art_path, albums.created_at,
+    COALESCE(SUM(tracks.duration_seconds), 0)::int AS duration_seconds,
+    COALESCE(SUM(tracks.play_count), 0)::int AS play_count,
+    COUNT(tracks.id)::int AS song_count,
+    COALESCE(MODE() WITHIN GROUP (ORDER BY tracks.genre), '')::text AS genre
+FROM albums
+LEFT JOIN tracks ON tracks.album_id = albums.id
+GROUP BY albums.id
+ORDER BY COALESCE(SUM(tracks.play_count), 0) DESC, albums.title
+LIMIT $1 OFFSET $2
+`
+
+type ListAlbumsFrequentParams struct {
+	Limit  int32 `json:"limit"`
+	Offset int32 `json:"offset"`
+}
+
+type ListAlbumsFrequentRow struct {
+	ID              pgtype.UUID        `json:"id"`
+	Title           string             `json:"title"`
+	ArtistID        pgtype.UUID        `json:"artist_id"`
+	ReleaseYear     pgtype.Int4        `json:"release_year"`
+	CoverArtPath    string             `json:"cover_art_path"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	DurationSeconds int32              `json:"duration_seconds"`
+	PlayCount       int32              `json:"play_count"`
+	SongCount       int32              `json:"song_count"`
+	Genre           string             `json:"genre"`
+}
+
+func (q *Queries) ListAlbumsFrequent(ctx context.Context, arg ListAlbumsFrequentParams) ([]ListAlbumsFrequentRow, error) {
+	rows, err := q.db.Query(ctx, listAlbumsFrequent, arg.Limit, arg.Offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAlbumsFrequentRow
+	for rows.Next() {
+		var i ListAlbumsFrequentRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.ArtistID,
+			&i.ReleaseYear,
+			&i.CoverArtPath,
+			&i.CreatedAt,
+			&i.DurationSeconds,
+			&i.PlayCount,
+			&i.SongCount,
+			&i.Genre,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAlbumsHighestRated = `-- name: ListAlbumsHighestRated :many
+SELECT
+    albums.id, albums.title, albums.artist_id, albums.release_year, albums.cover_art_path, albums.created_at,
+    COALESCE(SUM(tracks.duration_seconds), 0)::int AS duration_seconds,
+    COALESCE(SUM(tracks.play_count), 0)::int AS play_count,
+    COUNT(tracks.id)::int AS song_count,
+    COALESCE(MODE() WITHIN GROUP (ORDER BY tracks.genre), '')::text AS genre
+FROM albums
+JOIN ratings
+    ON ratings.item_type = 'album'
+    AND ratings.item_id = albums.id
+    AND ratings.user_id = $1
+LEFT JOIN tracks ON tracks.album_id = albums.id
+GROUP BY albums.id, ratings.rating
+ORDER BY ratings.rating DESC, albums.title
+LIMIT $2 OFFSET $3
+`
+
+type ListAlbumsHighestRatedParams struct {
+	UserID pgtype.UUID `json:"user_id"`
+	Limit  int32       `json:"limit"`
+	Offset int32       `json:"offset"`
+}
+
+type ListAlbumsHighestRatedRow struct {
+	ID              pgtype.UUID        `json:"id"`
+	Title           string             `json:"title"`
+	ArtistID        pgtype.UUID        `json:"artist_id"`
+	ReleaseYear     pgtype.Int4        `json:"release_year"`
+	CoverArtPath    string             `json:"cover_art_path"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	DurationSeconds int32              `json:"duration_seconds"`
+	PlayCount       int32              `json:"play_count"`
+	SongCount       int32              `json:"song_count"`
+	Genre           string             `json:"genre"`
+}
+
+func (q *Queries) ListAlbumsHighestRated(ctx context.Context, arg ListAlbumsHighestRatedParams) ([]ListAlbumsHighestRatedRow, error) {
+	rows, err := q.db.Query(ctx, listAlbumsHighestRated, arg.UserID, arg.Limit, arg.Offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAlbumsHighestRatedRow
+	for rows.Next() {
+		var i ListAlbumsHighestRatedRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.ArtistID,
+			&i.ReleaseYear,
+			&i.CoverArtPath,
+			&i.CreatedAt,
+			&i.DurationSeconds,
+			&i.PlayCount,
+			&i.SongCount,
+			&i.Genre,
 		); err != nil {
 			return nil, err
 		}
@@ -299,20 +677,218 @@ func (q *Queries) ListAlbumsNewest(ctx context.Context, arg ListAlbumsNewestPara
 	return items, nil
 }
 
+const listAlbumsRandom = `-- name: ListAlbumsRandom :many
+SELECT
+    albums.id, albums.title, albums.artist_id, albums.release_year, albums.cover_art_path, albums.created_at,
+    COALESCE(SUM(tracks.duration_seconds), 0)::int AS duration_seconds,
+    COALESCE(SUM(tracks.play_count), 0)::int AS play_count,
+    COUNT(tracks.id)::int AS song_count,
+    COALESCE(MODE() WITHIN GROUP (ORDER BY tracks.genre), '')::text AS genre
+FROM albums
+LEFT JOIN tracks ON tracks.album_id = albums.id
+GROUP BY albums.id
+ORDER BY random()
+LIMIT $1 OFFSET $2
+`
+
+type ListAlbumsRandomParams struct {
+	Limit  int32 `json:"limit"`
+	Offset int32 `json:"offset"`
+}
+
+type ListAlbumsRandomRow struct {
+	ID              pgtype.UUID        `json:"id"`
+	Title           string             `json:"title"`
+	ArtistID        pgtype.UUID        `json:"artist_id"`
+	ReleaseYear     pgtype.Int4        `json:"release_year"`
+	CoverArtPath    string             `json:"cover_art_path"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	DurationSeconds int32              `json:"duration_seconds"`
+	PlayCount       int32              `json:"play_count"`
+	SongCount       int32              `json:"song_count"`
+	Genre           string             `json:"genre"`
+}
+
+func (q *Queries) ListAlbumsRandom(ctx context.Context, arg ListAlbumsRandomParams) ([]ListAlbumsRandomRow, error) {
+	rows, err := q.db.Query(ctx, listAlbumsRandom, arg.Limit, arg.Offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAlbumsRandomRow
+	for rows.Next() {
+		var i ListAlbumsRandomRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.ArtistID,
+			&i.ReleaseYear,
+			&i.CoverArtPath,
+			&i.CreatedAt,
+			&i.DurationSeconds,
+			&i.PlayCount,
+			&i.SongCount,
+			&i.Genre,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAlbumsRecent = `-- name: ListAlbumsRecent :many
+SELECT
+    albums.id, albums.title, albums.artist_id, albums.release_year, albums.cover_art_path, albums.created_at,
+    COALESCE(SUM(tracks.duration_seconds), 0)::int AS duration_seconds,
+    COALESCE(SUM(tracks.play_count), 0)::int AS play_count,
+    COUNT(tracks.id)::int AS song_count,
+    COALESCE(MODE() WITHIN GROUP (ORDER BY tracks.genre), '')::text AS genre
+FROM albums
+LEFT JOIN tracks ON tracks.album_id = albums.id
+GROUP BY albums.id
+ORDER BY MAX(tracks.last_played_at) DESC NULLS LAST, albums.title
+LIMIT $1 OFFSET $2
+`
+
+type ListAlbumsRecentParams struct {
+	Limit  int32 `json:"limit"`
+	Offset int32 `json:"offset"`
+}
+
+type ListAlbumsRecentRow struct {
+	ID              pgtype.UUID        `json:"id"`
+	Title           string             `json:"title"`
+	ArtistID        pgtype.UUID        `json:"artist_id"`
+	ReleaseYear     pgtype.Int4        `json:"release_year"`
+	CoverArtPath    string             `json:"cover_art_path"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	DurationSeconds int32              `json:"duration_seconds"`
+	PlayCount       int32              `json:"play_count"`
+	SongCount       int32              `json:"song_count"`
+	Genre           string             `json:"genre"`
+}
+
+func (q *Queries) ListAlbumsRecent(ctx context.Context, arg ListAlbumsRecentParams) ([]ListAlbumsRecentRow, error) {
+	rows, err := q.db.Query(ctx, listAlbumsRecent, arg.Limit, arg.Offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAlbumsRecentRow
+	for rows.Next() {
+		var i ListAlbumsRecentRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.ArtistID,
+			&i.ReleaseYear,
+			&i.CoverArtPath,
+			&i.CreatedAt,
+			&i.DurationSeconds,
+			&i.PlayCount,
+			&i.SongCount,
+			&i.Genre,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAlbumsStarred = `-- name: ListAlbumsStarred :many
+SELECT
+    albums.id, albums.title, albums.artist_id, albums.release_year, albums.cover_art_path, albums.created_at,
+    COALESCE(SUM(tracks.duration_seconds), 0)::int AS duration_seconds,
+    COALESCE(SUM(tracks.play_count), 0)::int AS play_count,
+    COUNT(tracks.id)::int AS song_count,
+    COALESCE(MODE() WITHIN GROUP (ORDER BY tracks.genre), '')::text AS genre
+FROM albums
+JOIN starred_items
+    ON starred_items.item_type = 'album'
+    AND starred_items.item_id = albums.id
+    AND starred_items.user_id = $1
+LEFT JOIN tracks ON tracks.album_id = albums.id
+GROUP BY albums.id, starred_items.starred_at
+ORDER BY starred_items.starred_at DESC
+LIMIT $2 OFFSET $3
+`
+
+type ListAlbumsStarredParams struct {
+	UserID pgtype.UUID `json:"user_id"`
+	Limit  int32       `json:"limit"`
+	Offset int32       `json:"offset"`
+}
+
+type ListAlbumsStarredRow struct {
+	ID              pgtype.UUID        `json:"id"`
+	Title           string             `json:"title"`
+	ArtistID        pgtype.UUID        `json:"artist_id"`
+	ReleaseYear     pgtype.Int4        `json:"release_year"`
+	CoverArtPath    string             `json:"cover_art_path"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	DurationSeconds int32              `json:"duration_seconds"`
+	PlayCount       int32              `json:"play_count"`
+	SongCount       int32              `json:"song_count"`
+	Genre           string             `json:"genre"`
+}
+
+func (q *Queries) ListAlbumsStarred(ctx context.Context, arg ListAlbumsStarredParams) ([]ListAlbumsStarredRow, error) {
+	rows, err := q.db.Query(ctx, listAlbumsStarred, arg.UserID, arg.Limit, arg.Offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAlbumsStarredRow
+	for rows.Next() {
+		var i ListAlbumsStarredRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.ArtistID,
+			&i.ReleaseYear,
+			&i.CoverArtPath,
+			&i.CreatedAt,
+			&i.DurationSeconds,
+			&i.PlayCount,
+			&i.SongCount,
+			&i.Genre,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const searchAlbums = `-- name: SearchAlbums :many
-SELECT id, title, artist_id, release_year, cover_art_path, created_at FROM albums
-WHERE title ILIKE '%' || $1 || '%'
-ORDER BY title
-LIMIT $2
+SELECT DISTINCT albums.id, albums.title, albums.artist_id, albums.release_year, albums.cover_art_path, albums.created_at FROM albums
+JOIN artists ON artists.id = albums.artist_id
+WHERE $1::text = ''
+   OR albums.title ILIKE '%' || $1::text || '%'
+   OR artists.name ILIKE '%' || $1::text || '%'
+ORDER BY albums.title, albums.id
+LIMIT $3 OFFSET $2
 `
 
 type SearchAlbumsParams struct {
-	Column1 pgtype.Text `json:"column_1"`
-	Limit   int32       `json:"limit"`
+	Query     string `json:"query"`
+	RowOffset int32  `json:"row_offset"`
+	RowLimit  int32  `json:"row_limit"`
 }
 
 func (q *Queries) SearchAlbums(ctx context.Context, arg SearchAlbumsParams) ([]Album, error) {
-	rows, err := q.db.Query(ctx, searchAlbums, arg.Column1, arg.Limit)
+	rows, err := q.db.Query(ctx, searchAlbums, arg.Query, arg.RowOffset, arg.RowLimit)
 	if err != nil {
 		return nil, err
 	}

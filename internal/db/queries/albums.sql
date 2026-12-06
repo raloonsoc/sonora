@@ -2,6 +2,10 @@
 SELECT * FROM albums
 WHERE id = $1;
 
+-- name: ListAlbumsByIDs :many
+SELECT * FROM albums
+WHERE id = ANY($1::uuid[]);
+
 -- name: GetAlbumWithStats :one
 SELECT
     albums.*,
@@ -24,10 +28,13 @@ WHERE artist_id = $1
 ORDER BY release_year, title;
 
 -- name: SearchAlbums :many
-SELECT * FROM albums
-WHERE title ILIKE '%' || $1 || '%'
-ORDER BY title
-LIMIT $2;
+SELECT DISTINCT albums.* FROM albums
+JOIN artists ON artists.id = albums.artist_id
+WHERE sqlc.arg(query)::text = ''
+   OR albums.title ILIKE '%' || sqlc.arg(query)::text || '%'
+   OR artists.name ILIKE '%' || sqlc.arg(query)::text || '%'
+ORDER BY albums.title, albums.id
+LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);
 
 -- name: ListAlbumsAlphabetical :many
 SELECT
@@ -68,3 +75,125 @@ RETURNING *;
 -- name: DeleteAlbum :exec
 DELETE FROM albums
 WHERE id = $1;
+
+-- name: GetLibraryLastModified :one
+SELECT COALESCE(MAX(created_at), NOW())::timestamptz AS last_modified
+FROM albums;
+
+-- name: ListAlbumsRandom :many
+SELECT
+    albums.*,
+    COALESCE(SUM(tracks.duration_seconds), 0)::int AS duration_seconds,
+    COALESCE(SUM(tracks.play_count), 0)::int AS play_count,
+    COUNT(tracks.id)::int AS song_count,
+    COALESCE(MODE() WITHIN GROUP (ORDER BY tracks.genre), '')::text AS genre
+FROM albums
+LEFT JOIN tracks ON tracks.album_id = albums.id
+GROUP BY albums.id
+ORDER BY random()
+LIMIT $1 OFFSET $2;
+
+-- name: ListAlbumsHighestRated :many
+SELECT
+    albums.*,
+    COALESCE(SUM(tracks.duration_seconds), 0)::int AS duration_seconds,
+    COALESCE(SUM(tracks.play_count), 0)::int AS play_count,
+    COUNT(tracks.id)::int AS song_count,
+    COALESCE(MODE() WITHIN GROUP (ORDER BY tracks.genre), '')::text AS genre
+FROM albums
+JOIN ratings
+    ON ratings.item_type = 'album'
+    AND ratings.item_id = albums.id
+    AND ratings.user_id = $1
+LEFT JOIN tracks ON tracks.album_id = albums.id
+GROUP BY albums.id, ratings.rating
+ORDER BY ratings.rating DESC, albums.title
+LIMIT $2 OFFSET $3;
+
+-- name: ListAlbumsFrequent :many
+SELECT
+    albums.*,
+    COALESCE(SUM(tracks.duration_seconds), 0)::int AS duration_seconds,
+    COALESCE(SUM(tracks.play_count), 0)::int AS play_count,
+    COUNT(tracks.id)::int AS song_count,
+    COALESCE(MODE() WITHIN GROUP (ORDER BY tracks.genre), '')::text AS genre
+FROM albums
+LEFT JOIN tracks ON tracks.album_id = albums.id
+GROUP BY albums.id
+ORDER BY COALESCE(SUM(tracks.play_count), 0) DESC, albums.title
+LIMIT $1 OFFSET $2;
+
+-- name: ListAlbumsRecent :many
+SELECT
+    albums.*,
+    COALESCE(SUM(tracks.duration_seconds), 0)::int AS duration_seconds,
+    COALESCE(SUM(tracks.play_count), 0)::int AS play_count,
+    COUNT(tracks.id)::int AS song_count,
+    COALESCE(MODE() WITHIN GROUP (ORDER BY tracks.genre), '')::text AS genre
+FROM albums
+LEFT JOIN tracks ON tracks.album_id = albums.id
+GROUP BY albums.id
+ORDER BY MAX(tracks.last_played_at) DESC NULLS LAST, albums.title
+LIMIT $1 OFFSET $2;
+
+-- name: ListAlbumsAlphabeticalByArtist :many
+SELECT
+    albums.*,
+    COALESCE(SUM(tracks.duration_seconds), 0)::int AS duration_seconds,
+    COALESCE(SUM(tracks.play_count), 0)::int AS play_count,
+    COUNT(tracks.id)::int AS song_count,
+    COALESCE(MODE() WITHIN GROUP (ORDER BY tracks.genre), '')::text AS genre
+FROM albums
+JOIN artists ON artists.id = albums.artist_id
+LEFT JOIN tracks ON tracks.album_id = albums.id
+GROUP BY albums.id, artists.name
+ORDER BY artists.name, albums.title
+LIMIT $1 OFFSET $2;
+
+-- name: ListAlbumsStarred :many
+SELECT
+    albums.*,
+    COALESCE(SUM(tracks.duration_seconds), 0)::int AS duration_seconds,
+    COALESCE(SUM(tracks.play_count), 0)::int AS play_count,
+    COUNT(tracks.id)::int AS song_count,
+    COALESCE(MODE() WITHIN GROUP (ORDER BY tracks.genre), '')::text AS genre
+FROM albums
+JOIN starred_items
+    ON starred_items.item_type = 'album'
+    AND starred_items.item_id = albums.id
+    AND starred_items.user_id = $1
+LEFT JOIN tracks ON tracks.album_id = albums.id
+GROUP BY albums.id, starred_items.starred_at
+ORDER BY starred_items.starred_at DESC
+LIMIT $2 OFFSET $3;
+
+-- name: ListAlbumsByYear :many
+SELECT
+    albums.*,
+    COALESCE(SUM(tracks.duration_seconds), 0)::int AS duration_seconds,
+    COALESCE(SUM(tracks.play_count), 0)::int AS play_count,
+    COUNT(tracks.id)::int AS song_count,
+    COALESCE(MODE() WITHIN GROUP (ORDER BY tracks.genre), '')::text AS genre
+FROM albums
+LEFT JOIN tracks ON tracks.album_id = albums.id
+WHERE albums.release_year BETWEEN $1 AND $2
+GROUP BY albums.id
+ORDER BY albums.release_year DESC, albums.title
+LIMIT $3 OFFSET $4;
+
+-- name: ListAlbumsByGenre :many
+SELECT
+    albums.*,
+    COALESCE(SUM(tracks.duration_seconds), 0)::int AS duration_seconds,
+    COALESCE(SUM(tracks.play_count), 0)::int AS play_count,
+    COUNT(tracks.id)::int AS song_count,
+    COALESCE(MODE() WITHIN GROUP (ORDER BY tracks.genre), '')::text AS genre
+FROM albums
+LEFT JOIN tracks ON tracks.album_id = albums.id
+WHERE EXISTS (
+    SELECT 1 FROM tracks AS genre_tracks
+    WHERE genre_tracks.album_id = albums.id AND genre_tracks.genre = $1
+)
+GROUP BY albums.id
+ORDER BY albums.title
+LIMIT $2 OFFSET $3;

@@ -28,7 +28,7 @@ func (q *Queries) CreateTrackArtist(ctx context.Context, arg CreateTrackArtistPa
 }
 
 const listArtistsByTrack = `-- name: ListArtistsByTrack :many
-SELECT artists.id, artists.name, artists.image_url
+SELECT artists.id, artists.name, artists.image_url, artists.image_checked_at, artists.deezer_id
 FROM artists
 JOIN track_artists ON track_artists.artist_id = artists.id
 WHERE track_artists.track_id = $1
@@ -44,7 +44,57 @@ func (q *Queries) ListArtistsByTrack(ctx context.Context, trackID pgtype.UUID) (
 	var items []Artist
 	for rows.Next() {
 		var i Artist
-		if err := rows.Scan(&i.ID, &i.Name, &i.ImageUrl); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.ImageUrl,
+			&i.ImageCheckedAt,
+			&i.DeezerID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listArtistsByTrackIDs = `-- name: ListArtistsByTrackIDs :many
+SELECT track_artists.track_id, artists.id, artists.name, artists.image_url, artists.image_checked_at, artists.deezer_id
+FROM artists
+JOIN track_artists ON track_artists.artist_id = artists.id
+WHERE track_artists.track_id = ANY($1::uuid[])
+ORDER BY track_artists.track_id, track_artists.position
+`
+
+type ListArtistsByTrackIDsRow struct {
+	TrackID        pgtype.UUID        `json:"track_id"`
+	ID             pgtype.UUID        `json:"id"`
+	Name           string             `json:"name"`
+	ImageUrl       string             `json:"image_url"`
+	ImageCheckedAt pgtype.Timestamptz `json:"image_checked_at"`
+	DeezerID       pgtype.Int8        `json:"deezer_id"`
+}
+
+func (q *Queries) ListArtistsByTrackIDs(ctx context.Context, dollar_1 []pgtype.UUID) ([]ListArtistsByTrackIDsRow, error) {
+	rows, err := q.db.Query(ctx, listArtistsByTrackIDs, dollar_1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListArtistsByTrackIDsRow
+	for rows.Next() {
+		var i ListArtistsByTrackIDsRow
+		if err := rows.Scan(
+			&i.TrackID,
+			&i.ID,
+			&i.Name,
+			&i.ImageUrl,
+			&i.ImageCheckedAt,
+			&i.DeezerID,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

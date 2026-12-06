@@ -15,12 +15,10 @@ WHERE user_id = $1 AND item_type = $2 AND item_id = $3;
 SELECT item_id, starred_at FROM starred_items
 WHERE user_id = $1 AND item_type = $2;
 
--- name: ListStarredTracks :many
-SELECT tracks.*, starred_items.starred_at
-FROM tracks
-JOIN starred_items ON starred_items.item_type = 'track' AND starred_items.item_id = tracks.id
-WHERE starred_items.user_id = $1
-ORDER BY starred_items.starred_at;
+-- name: ListStarredTrackIDs :many
+SELECT item_id FROM starred_items
+WHERE user_id = $1 AND item_type = 'track'
+ORDER BY starred_at;
 
 -- name: ListStarredAlbums :many
 SELECT

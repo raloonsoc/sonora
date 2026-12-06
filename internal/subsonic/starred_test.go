@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/raloonsoc/sonora/internal/db/sqlc"
+	"github.com/raloonsoc/sonora/internal/rest"
 )
 
 func starItemParams(userID pgtype.UUID, itemType string, itemID pgtype.UUID) sqlc.StarItemParams {
@@ -40,7 +41,7 @@ func createTrackParams(title string, albumID, artistID pgtype.UUID, path string)
 // row needs (both are NOT NULL foreign keys), returning the track. It also
 // links the artist in track_artists, mirroring what the real ingest
 // pipeline does: ListArtists/SearchArtists JOIN track_artists to filter out
-// album_artist-only rows (see CLAUDE.md), so an artist with no
+// album_artist-only rows so an artist with no
 // track_artists row is invisible to those queries and any test seeding
 // data without it would silently diverge from production.
 func seedArtistAlbumTrack(t *testing.T, queries *sqlc.Queries, title string) sqlc.Track {
@@ -83,7 +84,7 @@ func TestStarHandler_StarsTrack(t *testing.T) {
 	track := seedArtistAlbumTrack(t, queries, "Song A")
 	h := &Handler{Queries: queries}
 
-	req := httptest.NewRequest(http.MethodGet, "/rest/star?u=alice&id="+track.ID.String(), nil)
+	req := handlerRequest(t, queries, http.MethodGet, "/rest/star?u=alice&id="+track.ID.String())
 	rec := httptest.NewRecorder()
 	h.StarHandler(rec, req)
 
@@ -113,7 +114,7 @@ func TestUnstarHandler_RemovesStar(t *testing.T) {
 	}
 	h := &Handler{Queries: queries}
 
-	req := httptest.NewRequest(http.MethodGet, "/rest/unstar?u=alice&id="+track.ID.String(), nil)
+	req := handlerRequest(t, queries, http.MethodGet, "/rest/unstar?u=alice&id="+track.ID.String())
 	rec := httptest.NewRecorder()
 	h.UnstarHandler(rec, req)
 
@@ -128,7 +129,7 @@ func TestUnstarHandler_RemovesStar(t *testing.T) {
 	}
 }
 
-// This is the regression test for the bug documented in CLAUDE.md: Starred
+// This is the regression test for the starred-field bug: Starred
 // fields must be *time.Time, not time.Time, because encoding/json's
 // omitempty does not treat a zero-value struct as empty — a plain
 // time.Time field always serializes, which made every item look starred
@@ -153,7 +154,7 @@ func TestGetStarred2Handler_OnlyReturnsStarredItems(t *testing.T) {
 	h := &Handler{Queries: queries}
 
 	t.Run("JSON", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/rest/getStarred2?u=alice&f=json", nil)
+		req := handlerRequest(t, queries, http.MethodGet, "/rest/getStarred2?u=alice&f=json")
 		rec := httptest.NewRecorder()
 		h.GetStarred2Handler(rec, req)
 
@@ -190,7 +191,7 @@ func TestGetStarred2Handler_OnlyReturnsStarredItems(t *testing.T) {
 	})
 
 	t.Run("XML", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/rest/getStarred2?u=alice", nil)
+		req := handlerRequest(t, queries, http.MethodGet, "/rest/getStarred2?u=alice")
 		rec := httptest.NewRecorder()
 		h.GetStarred2Handler(rec, req)
 
@@ -231,7 +232,7 @@ func TestGetStarred2Handler_NoStarredItems(t *testing.T) {
 
 	h := &Handler{Queries: queries}
 
-	req := httptest.NewRequest(http.MethodGet, "/rest/getStarred2?u=alice&f=json", nil)
+	req := handlerRequest(t, queries, http.MethodGet, "/rest/getStarred2?u=alice&f=json")
 	rec := httptest.NewRecorder()
 	h.GetStarred2Handler(rec, req)
 
@@ -259,25 +260,21 @@ func TestStarHandler_InvalidID(t *testing.T) {
 	seedUser(t, queries, "alice", "pw")
 	h := &Handler{Queries: queries}
 
-	req := httptest.NewRequest(http.MethodGet, "/rest/star?u=alice&id=not-a-uuid", nil)
+	req := handlerRequest(t, queries, http.MethodGet, "/rest/star?u=alice&id=not-a-uuid")
 	rec := httptest.NewRecorder()
 	h.StarHandler(rec, req)
 
-	if rec.Code != http.StatusBadRequest {
-		t.Errorf("status = %d, want %d", rec.Code, http.StatusBadRequest)
-	}
+	assertErrorResponse(t, rec, rest.CodeGeneric)
 }
 
-func TestStarHandler_UnknownUser(t *testing.T) {
+func TestStarHandler_RequiresAuthenticatedUser(t *testing.T) {
 	queries := testQueries(t)
 	track := seedArtistAlbumTrack(t, queries, "Song A")
 	h := &Handler{Queries: queries}
 
-	req := httptest.NewRequest(http.MethodGet, "/rest/star?u=ghost&id="+track.ID.String(), nil)
+	req := httptest.NewRequest(http.MethodGet, "/rest/star?id="+track.ID.String(), nil)
 	rec := httptest.NewRecorder()
 	h.StarHandler(rec, req)
 
-	if rec.Code != http.StatusUnauthorized {
-		t.Errorf("status = %d, want %d", rec.Code, http.StatusUnauthorized)
-	}
+	assertErrorResponse(t, rec, rest.CodeNotAuthorized)
 }

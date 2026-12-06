@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 	"strconv"
 )
@@ -9,6 +10,10 @@ import (
 type Config struct {
 	HTTPAddr string
 	LogLevel string
+
+	// PublicURL is the externally visible base URL used in share links. When
+	// empty, links are derived from the incoming request.
+	PublicURL string
 
 	DatabaseURL string
 	JWTSecret   string
@@ -28,6 +33,9 @@ type Config struct {
 	S3SecretKey string
 
 	LyricsLRCLIBFallback bool
+
+	ArtistImages bool
+	ExternalInfo bool
 }
 
 func getEnvOrDefault(key string, fallback string) string {
@@ -70,6 +78,7 @@ func Load() (Config, error) {
 	cfg := Config{
 		HTTPAddr:           getEnvOrDefault("SONORA_HTTP_ADDR", ":4533"),
 		LogLevel:           getEnvOrDefault("SONORA_LOG_LEVEL", "info"),
+		PublicURL:          getEnvOrDefault("SONORA_PUBLIC_URL", ""),
 		LibraryPath:        getEnvOrDefault("SONORA_LIBRARY_PATH", "/music"),
 		TranscodeCachePath: getEnvOrDefault("SONORA_TRANSCODE_CACHE_PATH", "/cache"),
 		CoverArtDir:        getEnvOrDefault("SONORA_COVER_ART_DIR", "/cache/covers"),
@@ -106,5 +115,26 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
+	cfg.ArtistImages, err = getEnvOrDefaultBool("SONORA_ARTIST_IMAGES", true)
+	if err != nil {
+		return Config{}, err
+	}
+
+	cfg.ExternalInfo, err = getEnvOrDefaultBool("SONORA_EXTERNAL_INFO", true)
+	if err != nil {
+		return Config{}, err
+	}
+
 	return cfg, nil
+}
+
+// ParseLogLevel parses the SONORA_LOG_LEVEL values documented in the README.
+// Callers warn and fall back to info on error, since a typo in verbosity
+// should not prevent startup; the returned level is info in that case.
+func ParseLogLevel(value string) (slog.Level, error) {
+	var level slog.Level
+	if err := level.UnmarshalText([]byte(value)); err != nil {
+		return slog.LevelInfo, fmt.Errorf("config: invalid log level %q: %w", value, err)
+	}
+	return level, nil
 }

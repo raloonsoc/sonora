@@ -92,7 +92,7 @@ func (q *Queries) ListStarredAlbums(ctx context.Context, userID pgtype.UUID) ([]
 }
 
 const listStarredArtists = `-- name: ListStarredArtists :many
-SELECT artists.id, artists.name, artists.image_url, starred_items.starred_at
+SELECT artists.id, artists.name, artists.image_url, artists.image_checked_at, artists.deezer_id, starred_items.starred_at
 FROM artists
 JOIN starred_items ON starred_items.item_type = 'artist' AND starred_items.item_id = artists.id
 WHERE starred_items.user_id = $1
@@ -100,10 +100,12 @@ ORDER BY starred_items.starred_at
 `
 
 type ListStarredArtistsRow struct {
-	ID        pgtype.UUID        `json:"id"`
-	Name      string             `json:"name"`
-	ImageUrl  string             `json:"image_url"`
-	StarredAt pgtype.Timestamptz `json:"starred_at"`
+	ID             pgtype.UUID        `json:"id"`
+	Name           string             `json:"name"`
+	ImageUrl       string             `json:"image_url"`
+	ImageCheckedAt pgtype.Timestamptz `json:"image_checked_at"`
+	DeezerID       pgtype.Int8        `json:"deezer_id"`
+	StarredAt      pgtype.Timestamptz `json:"starred_at"`
 }
 
 func (q *Queries) ListStarredArtists(ctx context.Context, userID pgtype.UUID) ([]ListStarredArtistsRow, error) {
@@ -119,6 +121,8 @@ func (q *Queries) ListStarredArtists(ctx context.Context, userID pgtype.UUID) ([
 			&i.ID,
 			&i.Name,
 			&i.ImageUrl,
+			&i.ImageCheckedAt,
+			&i.DeezerID,
 			&i.StarredAt,
 		); err != nil {
 			return nil, err
@@ -166,71 +170,25 @@ func (q *Queries) ListStarredItemIDsByType(ctx context.Context, arg ListStarredI
 	return items, nil
 }
 
-const listStarredTracks = `-- name: ListStarredTracks :many
-SELECT tracks.id, tracks.title, tracks.album_id, tracks.artist_id, tracks.genre, tracks.track_number, tracks.disc_number, tracks.duration_seconds, tracks.path, tracks.format, tracks.replay_gain_track_db, tracks.bit_depth, tracks.sample_rate, tracks.channels, tracks.play_count, tracks.last_played_at, tracks.bit_rate, tracks.size_bytes, tracks.fingerprint, starred_items.starred_at
-FROM tracks
-JOIN starred_items ON starred_items.item_type = 'track' AND starred_items.item_id = tracks.id
-WHERE starred_items.user_id = $1
-ORDER BY starred_items.starred_at
+const listStarredTrackIDs = `-- name: ListStarredTrackIDs :many
+SELECT item_id FROM starred_items
+WHERE user_id = $1 AND item_type = 'track'
+ORDER BY starred_at
 `
 
-type ListStarredTracksRow struct {
-	ID                pgtype.UUID        `json:"id"`
-	Title             string             `json:"title"`
-	AlbumID           pgtype.UUID        `json:"album_id"`
-	ArtistID          pgtype.UUID        `json:"artist_id"`
-	Genre             string             `json:"genre"`
-	TrackNumber       int32              `json:"track_number"`
-	DiscNumber        int32              `json:"disc_number"`
-	DurationSeconds   int32              `json:"duration_seconds"`
-	Path              string             `json:"path"`
-	Format            string             `json:"format"`
-	ReplayGainTrackDb pgtype.Float8      `json:"replay_gain_track_db"`
-	BitDepth          int32              `json:"bit_depth"`
-	SampleRate        int32              `json:"sample_rate"`
-	Channels          int32              `json:"channels"`
-	PlayCount         int32              `json:"play_count"`
-	LastPlayedAt      pgtype.Timestamptz `json:"last_played_at"`
-	BitRate           int32              `json:"bit_rate"`
-	SizeBytes         int64              `json:"size_bytes"`
-	Fingerprint       string             `json:"fingerprint"`
-	StarredAt         pgtype.Timestamptz `json:"starred_at"`
-}
-
-func (q *Queries) ListStarredTracks(ctx context.Context, userID pgtype.UUID) ([]ListStarredTracksRow, error) {
-	rows, err := q.db.Query(ctx, listStarredTracks, userID)
+func (q *Queries) ListStarredTrackIDs(ctx context.Context, userID pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listStarredTrackIDs, userID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListStarredTracksRow
+	var items []pgtype.UUID
 	for rows.Next() {
-		var i ListStarredTracksRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Title,
-			&i.AlbumID,
-			&i.ArtistID,
-			&i.Genre,
-			&i.TrackNumber,
-			&i.DiscNumber,
-			&i.DurationSeconds,
-			&i.Path,
-			&i.Format,
-			&i.ReplayGainTrackDb,
-			&i.BitDepth,
-			&i.SampleRate,
-			&i.Channels,
-			&i.PlayCount,
-			&i.LastPlayedAt,
-			&i.BitRate,
-			&i.SizeBytes,
-			&i.Fingerprint,
-			&i.StarredAt,
-		); err != nil {
+		var item_id pgtype.UUID
+		if err := rows.Scan(&item_id); err != nil {
 			return nil, err
 		}
-		items = append(items, i)
+		items = append(items, item_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

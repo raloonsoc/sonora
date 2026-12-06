@@ -12,60 +12,116 @@ import (
 
 type Querier interface {
 	AddPlaylistTrack(ctx context.Context, arg AddPlaylistTrackParams) (PlaylistTrack, error)
+	AddShareEntry(ctx context.Context, arg AddShareEntryParams) error
 	ClearPlaylistTracks(ctx context.Context, playlistID pgtype.UUID) error
 	CountPlaylistTracks(ctx context.Context, playlistID pgtype.UUID) (int64, error)
 	CreateAlbum(ctx context.Context, arg CreateAlbumParams) (Album, error)
 	CreateArtist(ctx context.Context, name string) (Artist, error)
+	CreateChatMessage(ctx context.Context, arg CreateChatMessageParams) (ChatMessage, error)
+	CreateInternetRadioStation(ctx context.Context, arg CreateInternetRadioStationParams) (InternetRadioStation, error)
 	CreatePlaylist(ctx context.Context, arg CreatePlaylistParams) (Playlist, error)
+	CreateRefreshToken(ctx context.Context, arg CreateRefreshTokenParams) (RefreshToken, error)
+	CreateShare(ctx context.Context, arg CreateShareParams) (Share, error)
 	CreateTrack(ctx context.Context, arg CreateTrackParams) (Track, error)
 	CreateTrackArtist(ctx context.Context, arg CreateTrackArtistParams) error
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
 	DeleteAlbum(ctx context.Context, id pgtype.UUID) error
 	DeleteArtist(ctx context.Context, id pgtype.UUID) error
+	DeleteBookmark(ctx context.Context, arg DeleteBookmarkParams) error
+	DeleteExpiredRefreshTokens(ctx context.Context) error
+	DeleteInternetRadioStation(ctx context.Context, id pgtype.UUID) (int64, error)
+	DeletePlayQueue(ctx context.Context, userID pgtype.UUID) error
+	DeletePlayQueueTracks(ctx context.Context, userID pgtype.UUID) error
 	DeletePlaylist(ctx context.Context, id pgtype.UUID) error
+	DeleteRefreshToken(ctx context.Context, id pgtype.UUID) error
+	DeleteRefreshTokensByUser(ctx context.Context, userID pgtype.UUID) error
+	DeleteShare(ctx context.Context, id pgtype.UUID) (int64, error)
 	DeleteTrack(ctx context.Context, id pgtype.UUID) error
 	DeleteUser(ctx context.Context, id pgtype.UUID) error
+	GetActiveShare(ctx context.Context, id pgtype.UUID) (Share, error)
 	GetAlbum(ctx context.Context, id pgtype.UUID) (Album, error)
 	GetAlbumByTitleAndArtist(ctx context.Context, arg GetAlbumByTitleAndArtistParams) (Album, error)
 	GetAlbumWithStats(ctx context.Context, id pgtype.UUID) (GetAlbumWithStatsRow, error)
 	GetArtist(ctx context.Context, id pgtype.UUID) (Artist, error)
 	GetArtistByName(ctx context.Context, name string) (Artist, error)
+	GetLibraryLastModified(ctx context.Context) (pgtype.Timestamptz, error)
+	GetPlayQueue(ctx context.Context, userID pgtype.UUID) (PlayQueue, error)
 	GetPlaylist(ctx context.Context, id pgtype.UUID) (Playlist, error)
+	GetRating(ctx context.Context, arg GetRatingParams) (int16, error)
+	GetRefreshTokenByHash(ctx context.Context, tokenHash string) (RefreshToken, error)
+	GetShare(ctx context.Context, id pgtype.UUID) (Share, error)
 	GetStarredAt(ctx context.Context, arg GetStarredAtParams) (pgtype.Timestamptz, error)
 	GetTrack(ctx context.Context, id pgtype.UUID) (Track, error)
 	GetTrackByFingerprint(ctx context.Context, fingerprint string) (Track, error)
 	GetTrackByPath(ctx context.Context, path string) (Track, error)
 	GetUser(ctx context.Context, id pgtype.UUID) (User, error)
 	GetUserByUsername(ctx context.Context, username string) (User, error)
+	InsertPlayQueueTrack(ctx context.Context, arg InsertPlayQueueTrackParams) error
 	ListAlbumsAlphabetical(ctx context.Context, arg ListAlbumsAlphabeticalParams) ([]ListAlbumsAlphabeticalRow, error)
+	ListAlbumsAlphabeticalByArtist(ctx context.Context, arg ListAlbumsAlphabeticalByArtistParams) ([]ListAlbumsAlphabeticalByArtistRow, error)
 	ListAlbumsByArtist(ctx context.Context, artistID pgtype.UUID) ([]Album, error)
+	ListAlbumsByGenre(ctx context.Context, arg ListAlbumsByGenreParams) ([]ListAlbumsByGenreRow, error)
+	ListAlbumsByIDs(ctx context.Context, dollar_1 []pgtype.UUID) ([]Album, error)
+	ListAlbumsByYear(ctx context.Context, arg ListAlbumsByYearParams) ([]ListAlbumsByYearRow, error)
+	ListAlbumsFrequent(ctx context.Context, arg ListAlbumsFrequentParams) ([]ListAlbumsFrequentRow, error)
+	ListAlbumsHighestRated(ctx context.Context, arg ListAlbumsHighestRatedParams) ([]ListAlbumsHighestRatedRow, error)
 	ListAlbumsNewest(ctx context.Context, arg ListAlbumsNewestParams) ([]ListAlbumsNewestRow, error)
+	ListAlbumsRandom(ctx context.Context, arg ListAlbumsRandomParams) ([]ListAlbumsRandomRow, error)
+	ListAlbumsRecent(ctx context.Context, arg ListAlbumsRecentParams) ([]ListAlbumsRecentRow, error)
+	ListAlbumsStarred(ctx context.Context, arg ListAlbumsStarredParams) ([]ListAlbumsStarredRow, error)
+	ListAllShares(ctx context.Context) ([]ListAllSharesRow, error)
 	ListArtists(ctx context.Context) ([]Artist, error)
+	ListArtistsByIDs(ctx context.Context, dollar_1 []pgtype.UUID) ([]Artist, error)
 	ListArtistsByTrack(ctx context.Context, trackID pgtype.UUID) ([]Artist, error)
+	ListArtistsByTrackIDs(ctx context.Context, dollar_1 []pgtype.UUID) ([]ListArtistsByTrackIDsRow, error)
+	ListArtistsNeedingImage(ctx context.Context, arg ListArtistsNeedingImageParams) ([]Artist, error)
+	ListBookmarksByUser(ctx context.Context, userID pgtype.UUID) ([]Bookmark, error)
+	ListChatMessagesSince(ctx context.Context, createdAt pgtype.Timestamptz) ([]ListChatMessagesSinceRow, error)
 	ListGenres(ctx context.Context) ([]ListGenresRow, error)
+	ListInternetRadioStations(ctx context.Context) ([]InternetRadioStation, error)
+	ListPlayQueueTracks(ctx context.Context, userID pgtype.UUID) ([]pgtype.UUID, error)
 	ListPlaylistTracks(ctx context.Context, playlistID pgtype.UUID) ([]PlaylistTrack, error)
 	ListPlaylistsByOwner(ctx context.Context, ownerID pgtype.UUID) ([]ListPlaylistsByOwnerRow, error)
+	ListRandomTracks(ctx context.Context, arg ListRandomTracksParams) ([]Track, error)
+	ListRatingsByType(ctx context.Context, arg ListRatingsByTypeParams) ([]ListRatingsByTypeRow, error)
+	ListShareTracks(ctx context.Context, shareID pgtype.UUID) ([]Track, error)
+	ListSharesByOwner(ctx context.Context, userID pgtype.UUID) ([]ListSharesByOwnerRow, error)
 	ListStarredAlbums(ctx context.Context, userID pgtype.UUID) ([]ListStarredAlbumsRow, error)
 	ListStarredArtists(ctx context.Context, userID pgtype.UUID) ([]ListStarredArtistsRow, error)
 	ListStarredItemIDsByType(ctx context.Context, arg ListStarredItemIDsByTypeParams) ([]ListStarredItemIDsByTypeRow, error)
-	ListStarredTracks(ctx context.Context, userID pgtype.UUID) ([]ListStarredTracksRow, error)
+	ListStarredTrackIDs(ctx context.Context, userID pgtype.UUID) ([]pgtype.UUID, error)
 	ListTrackPaths(ctx context.Context) ([]string, error)
 	ListTracksByAlbum(ctx context.Context, albumID pgtype.UUID) ([]Track, error)
 	ListTracksByArtist(ctx context.Context, artistID pgtype.UUID) ([]Track, error)
 	ListTracksByArtistIDIncludingFeatured(ctx context.Context, artistID pgtype.UUID) ([]Track, error)
+	ListTracksByGenre(ctx context.Context, arg ListTracksByGenreParams) ([]Track, error)
+	ListTracksByIDs(ctx context.Context, dollar_1 []pgtype.UUID) ([]Track, error)
 	ListUsers(ctx context.Context) ([]User, error)
+	RecordShareVisit(ctx context.Context, id pgtype.UUID) error
 	RemovePlaylistTrack(ctx context.Context, arg RemovePlaylistTrackParams) error
 	RemovePlaylistTrackAtPosition(ctx context.Context, arg RemovePlaylistTrackAtPositionParams) error
+	RemoveRating(ctx context.Context, arg RemoveRatingParams) error
 	ScrobbleTrack(ctx context.Context, arg ScrobbleTrackParams) error
 	SearchAlbums(ctx context.Context, arg SearchAlbumsParams) ([]Album, error)
 	SearchArtists(ctx context.Context, arg SearchArtistsParams) ([]Artist, error)
 	SearchTracks(ctx context.Context, arg SearchTracksParams) ([]Track, error)
+	SearchTracksByTitle(ctx context.Context, arg SearchTracksByTitleParams) ([]Track, error)
+	SetArtistDeezerID(ctx context.Context, arg SetArtistDeezerIDParams) error
+	SetArtistImage(ctx context.Context, arg SetArtistImageParams) error
+	SetRating(ctx context.Context, arg SetRatingParams) error
+	ShareContainsTrack(ctx context.Context, arg ShareContainsTrackParams) (bool, error)
 	ShiftPlaylistTracksAfterPosition(ctx context.Context, arg ShiftPlaylistTracksAfterPositionParams) error
 	StarItem(ctx context.Context, arg StarItemParams) error
 	UnstarItem(ctx context.Context, arg UnstarItemParams) error
 	UpdateAlbumCoverArt(ctx context.Context, arg UpdateAlbumCoverArtParams) error
 	UpdateArtistImageURL(ctx context.Context, arg UpdateArtistImageURLParams) error
+	UpdateInternetRadioStation(ctx context.Context, arg UpdateInternetRadioStationParams) (int64, error)
 	UpdatePlaylist(ctx context.Context, arg UpdatePlaylistParams) (Playlist, error)
+	UpdateShare(ctx context.Context, arg UpdateShareParams) (int64, error)
+	UpdateUserAdmin(ctx context.Context, arg UpdateUserAdminParams) error
+	UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error
+	UpsertBookmark(ctx context.Context, arg UpsertBookmarkParams) (Bookmark, error)
+	UpsertPlayQueue(ctx context.Context, arg UpsertPlayQueueParams) error
 }
 
 var _ Querier = (*Queries)(nil)

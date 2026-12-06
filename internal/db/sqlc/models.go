@@ -18,9 +18,50 @@ type Album struct {
 }
 
 type Artist struct {
-	ID       pgtype.UUID `json:"id"`
-	Name     string      `json:"name"`
-	ImageUrl string      `json:"image_url"`
+	ID             pgtype.UUID        `json:"id"`
+	Name           string             `json:"name"`
+	ImageUrl       string             `json:"image_url"`
+	ImageCheckedAt pgtype.Timestamptz `json:"image_checked_at"`
+	DeezerID       pgtype.Int8        `json:"deezer_id"`
+}
+
+type Bookmark struct {
+	UserID     pgtype.UUID        `json:"user_id"`
+	TrackID    pgtype.UUID        `json:"track_id"`
+	PositionMs int64              `json:"position_ms"`
+	Comment    string             `json:"comment"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt  pgtype.Timestamptz `json:"updated_at"`
+}
+
+type ChatMessage struct {
+	ID        pgtype.UUID        `json:"id"`
+	UserID    pgtype.UUID        `json:"user_id"`
+	Message   string             `json:"message"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+type InternetRadioStation struct {
+	ID          pgtype.UUID        `json:"id"`
+	Name        string             `json:"name"`
+	StreamUrl   string             `json:"stream_url"`
+	HomepageUrl string             `json:"homepage_url"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+type PlayQueue struct {
+	UserID         pgtype.UUID        `json:"user_id"`
+	CurrentTrackID pgtype.UUID        `json:"current_track_id"`
+	CurrentIndex   int32              `json:"current_index"`
+	PositionMs     int64              `json:"position_ms"`
+	ChangedBy      string             `json:"changed_by"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type PlayQueueTrack struct {
+	UserID   pgtype.UUID `json:"user_id"`
+	Position int32       `json:"position"`
+	TrackID  pgtype.UUID `json:"track_id"`
 }
 
 type Playlist struct {
@@ -36,6 +77,39 @@ type PlaylistTrack struct {
 	PlaylistID pgtype.UUID `json:"playlist_id"`
 	TrackID    pgtype.UUID `json:"track_id"`
 	Position   int32       `json:"position"`
+}
+
+type Rating struct {
+	UserID    pgtype.UUID        `json:"user_id"`
+	ItemType  string             `json:"item_type"`
+	ItemID    pgtype.UUID        `json:"item_id"`
+	Rating    int16              `json:"rating"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
+type RefreshToken struct {
+	ID        pgtype.UUID        `json:"id"`
+	UserID    pgtype.UUID        `json:"user_id"`
+	TokenHash string             `json:"token_hash"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	ExpiresAt pgtype.Timestamptz `json:"expires_at"`
+}
+
+type Share struct {
+	ID            pgtype.UUID        `json:"id"`
+	UserID        pgtype.UUID        `json:"user_id"`
+	Description   string             `json:"description"`
+	ExpiresAt     pgtype.Timestamptz `json:"expires_at"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	LastVisitedAt pgtype.Timestamptz `json:"last_visited_at"`
+	VisitCount    int32              `json:"visit_count"`
+}
+
+type ShareEntry struct {
+	ShareID  pgtype.UUID `json:"share_id"`
+	Position int32       `json:"position"`
+	ItemType string      `json:"item_type"`
+	ItemID   pgtype.UUID `json:"item_id"`
 }
 
 type StarredItem struct {

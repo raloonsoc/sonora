@@ -228,6 +228,69 @@ func (q *Queries) ListGenres(ctx context.Context) ([]ListGenresRow, error) {
 	return items, nil
 }
 
+const listRandomTracks = `-- name: ListRandomTracks :many
+SELECT tracks.id, tracks.title, tracks.album_id, tracks.artist_id, tracks.genre, tracks.track_number, tracks.disc_number, tracks.duration_seconds, tracks.path, tracks.format, tracks.replay_gain_track_db, tracks.bit_depth, tracks.sample_rate, tracks.channels, tracks.play_count, tracks.last_played_at, tracks.bit_rate, tracks.size_bytes, tracks.fingerprint
+FROM tracks
+JOIN albums ON albums.id = tracks.album_id
+WHERE ($2::text IS NULL OR tracks.genre = $2::text)
+  AND ($3::int IS NULL OR albums.release_year >= $3::int)
+  AND ($4::int IS NULL OR albums.release_year <= $4::int)
+ORDER BY random()
+LIMIT $1
+`
+
+type ListRandomTracksParams struct {
+	Limit    int32       `json:"limit"`
+	Genre    pgtype.Text `json:"genre"`
+	FromYear pgtype.Int4 `json:"from_year"`
+	ToYear   pgtype.Int4 `json:"to_year"`
+}
+
+func (q *Queries) ListRandomTracks(ctx context.Context, arg ListRandomTracksParams) ([]Track, error) {
+	rows, err := q.db.Query(ctx, listRandomTracks,
+		arg.Limit,
+		arg.Genre,
+		arg.FromYear,
+		arg.ToYear,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Track
+	for rows.Next() {
+		var i Track
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.AlbumID,
+			&i.ArtistID,
+			&i.Genre,
+			&i.TrackNumber,
+			&i.DiscNumber,
+			&i.DurationSeconds,
+			&i.Path,
+			&i.Format,
+			&i.ReplayGainTrackDb,
+			&i.BitDepth,
+			&i.SampleRate,
+			&i.Channels,
+			&i.PlayCount,
+			&i.LastPlayedAt,
+			&i.BitRate,
+			&i.SizeBytes,
+			&i.Fingerprint,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTrackPaths = `-- name: ListTrackPaths :many
 SELECT path FROM tracks
 `
@@ -344,6 +407,104 @@ func (q *Queries) ListTracksByArtist(ctx context.Context, artistID pgtype.UUID) 
 	return items, nil
 }
 
+const listTracksByGenre = `-- name: ListTracksByGenre :many
+SELECT id, title, album_id, artist_id, genre, track_number, disc_number, duration_seconds, path, format, replay_gain_track_db, bit_depth, sample_rate, channels, play_count, last_played_at, bit_rate, size_bytes, fingerprint FROM tracks
+WHERE genre = $1
+ORDER BY title
+LIMIT $2 OFFSET $3
+`
+
+type ListTracksByGenreParams struct {
+	Genre  string `json:"genre"`
+	Limit  int32  `json:"limit"`
+	Offset int32  `json:"offset"`
+}
+
+func (q *Queries) ListTracksByGenre(ctx context.Context, arg ListTracksByGenreParams) ([]Track, error) {
+	rows, err := q.db.Query(ctx, listTracksByGenre, arg.Genre, arg.Limit, arg.Offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Track
+	for rows.Next() {
+		var i Track
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.AlbumID,
+			&i.ArtistID,
+			&i.Genre,
+			&i.TrackNumber,
+			&i.DiscNumber,
+			&i.DurationSeconds,
+			&i.Path,
+			&i.Format,
+			&i.ReplayGainTrackDb,
+			&i.BitDepth,
+			&i.SampleRate,
+			&i.Channels,
+			&i.PlayCount,
+			&i.LastPlayedAt,
+			&i.BitRate,
+			&i.SizeBytes,
+			&i.Fingerprint,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTracksByIDs = `-- name: ListTracksByIDs :many
+SELECT id, title, album_id, artist_id, genre, track_number, disc_number, duration_seconds, path, format, replay_gain_track_db, bit_depth, sample_rate, channels, play_count, last_played_at, bit_rate, size_bytes, fingerprint FROM tracks
+WHERE id = ANY($1::uuid[])
+`
+
+func (q *Queries) ListTracksByIDs(ctx context.Context, dollar_1 []pgtype.UUID) ([]Track, error) {
+	rows, err := q.db.Query(ctx, listTracksByIDs, dollar_1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Track
+	for rows.Next() {
+		var i Track
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.AlbumID,
+			&i.ArtistID,
+			&i.Genre,
+			&i.TrackNumber,
+			&i.DiscNumber,
+			&i.DurationSeconds,
+			&i.Path,
+			&i.Format,
+			&i.ReplayGainTrackDb,
+			&i.BitDepth,
+			&i.SampleRate,
+			&i.Channels,
+			&i.PlayCount,
+			&i.LastPlayedAt,
+			&i.BitRate,
+			&i.SizeBytes,
+			&i.Fingerprint,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const scrobbleTrack = `-- name: ScrobbleTrack :exec
 UPDATE tracks
 SET play_count = play_count + 1,
@@ -362,19 +523,78 @@ func (q *Queries) ScrobbleTrack(ctx context.Context, arg ScrobbleTrackParams) er
 }
 
 const searchTracks = `-- name: SearchTracks :many
-SELECT id, title, album_id, artist_id, genre, track_number, disc_number, duration_seconds, path, format, replay_gain_track_db, bit_depth, sample_rate, channels, play_count, last_played_at, bit_rate, size_bytes, fingerprint FROM tracks
-WHERE title ILIKE '%' || $1 || '%'
-ORDER BY title
-LIMIT $2
+SELECT DISTINCT tracks.id, tracks.title, tracks.album_id, tracks.artist_id, tracks.genre, tracks.track_number, tracks.disc_number, tracks.duration_seconds, tracks.path, tracks.format, tracks.replay_gain_track_db, tracks.bit_depth, tracks.sample_rate, tracks.channels, tracks.play_count, tracks.last_played_at, tracks.bit_rate, tracks.size_bytes, tracks.fingerprint FROM tracks
+JOIN albums ON albums.id = tracks.album_id
+LEFT JOIN track_artists ON track_artists.track_id = tracks.id
+LEFT JOIN artists ON artists.id = track_artists.artist_id
+WHERE $1::text = ''
+   OR tracks.title ILIKE '%' || $1::text || '%'
+   OR albums.title ILIKE '%' || $1::text || '%'
+   OR artists.name ILIKE '%' || $1::text || '%'
+ORDER BY tracks.title, tracks.id
+LIMIT $3 OFFSET $2
 `
 
 type SearchTracksParams struct {
-	Column1 pgtype.Text `json:"column_1"`
-	Limit   int32       `json:"limit"`
+	Query     string `json:"query"`
+	RowOffset int32  `json:"row_offset"`
+	RowLimit  int32  `json:"row_limit"`
 }
 
 func (q *Queries) SearchTracks(ctx context.Context, arg SearchTracksParams) ([]Track, error) {
-	rows, err := q.db.Query(ctx, searchTracks, arg.Column1, arg.Limit)
+	rows, err := q.db.Query(ctx, searchTracks, arg.Query, arg.RowOffset, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Track
+	for rows.Next() {
+		var i Track
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.AlbumID,
+			&i.ArtistID,
+			&i.Genre,
+			&i.TrackNumber,
+			&i.DiscNumber,
+			&i.DurationSeconds,
+			&i.Path,
+			&i.Format,
+			&i.ReplayGainTrackDb,
+			&i.BitDepth,
+			&i.SampleRate,
+			&i.Channels,
+			&i.PlayCount,
+			&i.LastPlayedAt,
+			&i.BitRate,
+			&i.SizeBytes,
+			&i.Fingerprint,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const searchTracksByTitle = `-- name: SearchTracksByTitle :many
+SELECT id, title, album_id, artist_id, genre, track_number, disc_number, duration_seconds, path, format, replay_gain_track_db, bit_depth, sample_rate, channels, play_count, last_played_at, bit_rate, size_bytes, fingerprint FROM tracks
+WHERE title ILIKE '%' || $1::text || '%'
+ORDER BY title, id
+LIMIT $2
+`
+
+type SearchTracksByTitleParams struct {
+	Query    string `json:"query"`
+	RowLimit int32  `json:"row_limit"`
+}
+
+func (q *Queries) SearchTracksByTitle(ctx context.Context, arg SearchTracksByTitleParams) ([]Track, error) {
+	rows, err := q.db.Query(ctx, searchTracksByTitle, arg.Query, arg.RowLimit)
 	if err != nil {
 		return nil, err
 	}

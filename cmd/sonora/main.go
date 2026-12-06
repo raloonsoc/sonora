@@ -15,7 +15,9 @@ import (
 	"github.com/raloonsoc/sonora/internal/config"
 	"github.com/raloonsoc/sonora/internal/db"
 	"github.com/raloonsoc/sonora/internal/db/sqlc"
+	"github.com/raloonsoc/sonora/internal/deezer"
 	"github.com/raloonsoc/sonora/internal/ingest"
+	"github.com/raloonsoc/sonora/internal/share"
 	"github.com/raloonsoc/sonora/internal/streaming"
 	"github.com/raloonsoc/sonora/internal/subsonic"
 )
@@ -33,16 +35,10 @@ func main() {
 		os.Exit(1)
 	}
 
-	// SONORA_LOG_LEVEL was documented since the first release but never
-	// wired up — the server always logged at Info regardless of what was
-	// set. An invalid value falls back to Info rather than failing startup:
-	// a typo in log verbosity shouldn't take the server down.
-	var logLevel slog.Level
-	if err := logLevel.UnmarshalText([]byte(cfg.LogLevel)); err != nil {
-		slog.Warn("invalid SONORA_LOG_LEVEL, defaulting to info", "value", cfg.LogLevel)
-		logLevel = slog.LevelInfo
-	}
-	slog.SetLogLoggerLevel(logLevel)
+	applyLogLevel(cfg.LogLevel)
+
+	shutdownCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -60,9 +56,31 @@ func main() {
 	}
 
 	queries := sqlc.New(pool)
+	var deezerClient *deezer.Client
+	if cfg.ArtistImages || cfg.ExternalInfo {
+		deezerClient = deezer.NewClient(&http.Client{Timeout: 10 * time.Second})
+	}
+	var artistImageFetcher ingest.ArtistImageFetcher
+	if cfg.ArtistImages {
+		artistImageFetcher = ingest.NewDeezerArtistImageFetcher(deezerClient)
+	}
 	handler := &streaming.Handler{Queries: queries, TranscodeCacheDir: filepath.Join(cfg.TranscodeCachePath, "transcodes"), TranscodeSem: make(chan struct{}, cfg.TranscodeWorkers)}
 
-	mux := subsonic.NewRouter(&subsonic.Handler{Queries: queries, LyricsLRCLIBFallback: cfg.LyricsLRCLIBFallback}, handler)
+	shareHandler := &share.Handler{Queries: queries, Streams: handler}
+
+	scanStatus := ingest.NewScanStatus()
+	scanTrigger := make(chan struct{}, 1)
+	subsonicHandler := &subsonic.Handler{
+		Queries:              queries,
+		LyricsLRCLIBFallback: cfg.LyricsLRCLIBFallback,
+		JWTSecret:            cfg.JWTSecret,
+		ExternalInfo:         cfg.ExternalInfo,
+		Deezer:               deezerClient,
+		ScanStatus:           scanStatus,
+		ScanTrigger:          scanTrigger,
+		PublicURL:            cfg.PublicURL,
+	}
+	mux := subsonic.NewRouter(subsonicHandler, handler)
 
 	processed := make(chan string)
 	go func() {
@@ -75,10 +93,27 @@ func main() {
 
 	interval := time.Duration(cfg.IngestPollIntervalSeconds) * time.Second
 	go func() {
-		if err := ingest.WatchLibrary(context.Background(), cfg.LibraryPath, interval, queries, processed); err != nil {
+		if err := ingest.WatchLibrary(context.Background(), cfg.LibraryPath, interval, queries, processed, scanTrigger, scanStatus); err != nil {
 			slog.Error("ingest: watcher failed", "error", err)
 		}
 	}()
+
+	if artistImageFetcher != nil {
+		go func() {
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			for {
+				if err := ingest.BackfillArtistImages(shutdownCtx, queries, artistImageFetcher, ingest.ArtistImageBackfillBatchSize, ingest.ArtistImageBackfillDelay); err != nil {
+					slog.Error("ingest: artist image backfill failed", "error", err)
+				}
+				select {
+				case <-shutdownCtx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		}()
+	}
 
 	go func() {
 		ticker := time.NewTicker(24 * time.Hour)
@@ -93,9 +128,15 @@ func main() {
 	slog.Info("starting sonora", "http_addr", cfg.HTTPAddr)
 	protectedMux := subsonic.SubsonicAuthMiddleware(queries, cfg.JWTSecret, mux)
 	corsProtectedMux := subsonic.CORSMiddleware(protectedMux)
+
+	rootMux := http.NewServeMux()
+	rootMux.Handle("/rest/", corsProtectedMux)
+	rootMux.HandleFunc("GET /img/{id}", subsonicHandler.ImageHandler)
+	shareHandler.Register(rootMux)
+
 	loggedMux := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		slog.Info("request", "method", r.Method, "path", r.URL.Path, "remote", r.RemoteAddr)
-		corsProtectedMux.ServeHTTP(w, r)
+		rootMux.ServeHTTP(w, r)
 	})
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
@@ -109,13 +150,10 @@ func main() {
 		serverErr <- err
 	}()
 
-	shutdownSignal, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
 	select {
-	case <-shutdownSignal.Done():
+	case <-shutdownCtx.Done():
 		slog.Info("shutting down")
-		ctxShutdown, cancel := context.WithTimeout(shutdownSignal, 10*time.Second)
+		ctxShutdown, cancel := context.WithTimeout(shutdownCtx, 10*time.Second)
 		defer cancel()
 		if err := srv.Shutdown(ctxShutdown); err != nil {
 			slog.Error("graceful shutdown failed", "error", err)
@@ -124,6 +162,14 @@ func main() {
 		slog.Error("server failed", "error", err)
 		os.Exit(1)
 	}
+}
+
+func applyLogLevel(value string) {
+	level, err := config.ParseLogLevel(value)
+	if err != nil {
+		slog.Warn("invalid SONORA_LOG_LEVEL, defaulting to info", "value", value)
+	}
+	slog.SetLogLoggerLevel(level)
 }
 
 func createUserCmd(args []string) {
@@ -143,6 +189,7 @@ func createUserCmd(args []string) {
 		slog.Error("failed to load config", "error", err)
 		os.Exit(1)
 	}
+	applyLogLevel(cfg.LogLevel)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -156,15 +203,9 @@ func createUserCmd(args []string) {
 
 	queries := sqlc.New(pool)
 
-	hashed, err := auth.HashPassword(*password)
+	hashed, encrypted, err := auth.NewUserCredentials(cfg.JWTSecret, *password)
 	if err != nil {
 		slog.Error("failed to hash password", "error", err)
-		os.Exit(1)
-	}
-
-	encrypted, err := auth.EncryptReversible(cfg.JWTSecret, *password)
-	if err != nil {
-		slog.Error("failed to encrypt password", "error", err)
 		os.Exit(1)
 	}
 

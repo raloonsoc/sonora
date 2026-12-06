@@ -122,3 +122,36 @@ func (q *Queries) ListUsers(ctx context.Context) ([]User, error) {
 	}
 	return items, nil
 }
+
+const updateUserAdmin = `-- name: UpdateUserAdmin :exec
+UPDATE users
+SET is_admin = $2
+WHERE id = $1
+`
+
+type UpdateUserAdminParams struct {
+	ID      pgtype.UUID `json:"id"`
+	IsAdmin bool        `json:"is_admin"`
+}
+
+func (q *Queries) UpdateUserAdmin(ctx context.Context, arg UpdateUserAdminParams) error {
+	_, err := q.db.Exec(ctx, updateUserAdmin, arg.ID, arg.IsAdmin)
+	return err
+}
+
+const updateUserPassword = `-- name: UpdateUserPassword :exec
+UPDATE users
+SET password_encrypted = $2, password_subsonic_encrypted = $3
+WHERE id = $1
+`
+
+type UpdateUserPasswordParams struct {
+	ID                        pgtype.UUID `json:"id"`
+	PasswordEncrypted         []byte      `json:"password_encrypted"`
+	PasswordSubsonicEncrypted []byte      `json:"password_subsonic_encrypted"`
+}
+
+func (q *Queries) UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error {
+	_, err := q.db.Exec(ctx, updateUserPassword, arg.ID, arg.PasswordEncrypted, arg.PasswordSubsonicEncrypted)
+	return err
+}

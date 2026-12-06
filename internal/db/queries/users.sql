@@ -18,3 +18,13 @@ RETURNING *;
 -- name: DeleteUser :exec
 DELETE FROM users
 WHERE id = $1;
+
+-- name: UpdateUserPassword :exec
+UPDATE users
+SET password_encrypted = $2, password_subsonic_encrypted = $3
+WHERE id = $1;
+
+-- name: UpdateUserAdmin :exec
+UPDATE users
+SET is_admin = $2
+WHERE id = $1;

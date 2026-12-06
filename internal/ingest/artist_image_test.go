@@ -4,77 +4,69 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/raloonsoc/sonora/internal/deezer"
 )
 
-func TestIsPlaceholderArtistImage(t *testing.T) {
-	cases := map[string]bool{
-		"":                                                                  true,
-		"https://cdn-images.dzcdn.net/images/artist/d41d8cd98f00b204e9800998ecf8427e/1000x1000-000000-80-0-0.jpg": true,
-		"https://cdn-images.dzcdn.net/images/artist/96b688020014a21cb80a0268b90287f5/1000x1000-000000-80-0-0.jpg": false,
-	}
-	for url, want := range cases {
-		if got := isPlaceholderArtistImage(url); got != want {
-			t.Errorf("isPlaceholderArtistImage(%q) = %v, want %v", url, got, want)
-		}
-	}
-}
-
-func testDeezerServer(t *testing.T, body string, status int) *httptest.Server {
+func testDeezerFetcher(t *testing.T, body string, status int) ArtistImageFetcher {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(body))
 	}))
 	t.Cleanup(srv.Close)
-	return srv
+
+	client := deezer.NewClient(srv.Client())
+	client.BaseURL = srv.URL
+	return NewDeezerArtistImageFetcher(client)
 }
 
-func TestFetchArtistImageURL_RealPicture(t *testing.T) {
-	srv := testDeezerServer(t, `{"data":[{"picture_xl":"https://cdn-images.dzcdn.net/images/artist/96b688020014a21cb80a0268b90287f5/1000x1000-000000-80-0-0.jpg"}]}`, http.StatusOK)
+func TestDeezerArtistImageFetcher_ReturnsPictureAndID(t *testing.T) {
+	fetcher := testDeezerFetcher(t, `{"data":[{"id":399,"name":"Radiohead","picture_xl":"https://example.com/radiohead.jpg"}]}`, http.StatusOK)
 
-	got, err := fetchArtistImageURL(t.Context(), srv.Client(), srv.URL, "Radiohead")
+	got, err := fetcher(t.Context(), "Radiohead")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	want := "https://cdn-images.dzcdn.net/images/artist/96b688020014a21cb80a0268b90287f5/1000x1000-000000-80-0-0.jpg"
-	if got != want {
-		t.Errorf("got %q, want %q", got, want)
+	if got.URL != "https://example.com/radiohead.jpg" {
+		t.Errorf("URL = %q", got.URL)
+	}
+	if got.DeezerID != 399 {
+		t.Errorf("DeezerID = %d, want 399", got.DeezerID)
 	}
 }
 
-// Deezer never returns "no results" for artist search — it fuzzy-matches
-// and always returns something, with the placeholder hash embedded in the
-// URL as the only signal there's no real photo. FetchArtistImageURL must
-// treat that the same as no match: empty string, no error.
-func TestFetchArtistImageURL_PlaceholderTreatedAsNoMatch(t *testing.T) {
-	srv := testDeezerServer(t, `{"data":[{"picture_xl":"https://cdn-images.dzcdn.net/images/artist/d41d8cd98f00b204e9800998ecf8427e/1000x1000-000000-80-0-0.jpg"}]}`, http.StatusOK)
+func TestDeezerArtistImageFetcher_PlaceholderKeepsID(t *testing.T) {
+	fetcher := testDeezerFetcher(t, `{"data":[{"id":7,"name":"Nobody","picture_xl":"https://cdn-images.dzcdn.net/images/artist/d41d8cd98f00b204e9800998ecf8427e/1000x1000.jpg"}]}`, http.StatusOK)
 
-	got, err := fetchArtistImageURL(t.Context(), srv.Client(), srv.URL, "qwertyuiopasdfghjkl")
+	got, err := fetcher(t.Context(), "Nobody")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if got != "" {
-		t.Errorf("got %q, want empty string for a placeholder image", got)
+	if got.URL != "" {
+		t.Errorf("URL = %q, want empty for a placeholder image", got.URL)
+	}
+	if got.DeezerID != 7 {
+		t.Errorf("DeezerID = %d, want 7", got.DeezerID)
 	}
 }
 
-func TestFetchArtistImageURL_EmptyResults(t *testing.T) {
-	srv := testDeezerServer(t, `{"data":[]}`, http.StatusOK)
+func TestDeezerArtistImageFetcher_NoExactMatch(t *testing.T) {
+	fetcher := testDeezerFetcher(t, `{"data":[{"id":1,"name":"Frank Churchill"}]}`, http.StatusOK)
 
-	got, err := fetchArtistImageURL(t.Context(), srv.Client(), srv.URL, "Nobody")
+	got, err := fetcher(t.Context(), "Various Artists")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if got != "" {
-		t.Errorf("got %q, want empty string for empty results", got)
+	if got.DeezerID != 0 || got.URL != "" {
+		t.Errorf("got %#v, want an empty result", got)
 	}
 }
 
-func TestFetchArtistImageURL_NonOKStatus(t *testing.T) {
-	srv := testDeezerServer(t, `{}`, http.StatusInternalServerError)
+func TestDeezerArtistImageFetcher_Error(t *testing.T) {
+	fetcher := testDeezerFetcher(t, `{"error":{"message":"Quota limit exceeded","code":4}}`, http.StatusOK)
 
-	_, err := fetchArtistImageURL(t.Context(), srv.Client(), srv.URL, "Radiohead")
-	if err == nil {
-		t.Fatal("expected error for non-200 status, got nil")
+	if _, err := fetcher(t.Context(), "Radiohead"); err == nil {
+		t.Fatal("expected an error body to be reported")
 	}
 }

@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/raloonsoc/sonora/internal/rest"
 )
 
 func TestScrobbleHandler_IncrementsPlayCount(t *testing.T) {
@@ -67,9 +69,7 @@ func TestScrobbleHandler_MissingID(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.ScrobbleHandler(rec, req)
 
-	if rec.Code != http.StatusBadRequest {
-		t.Errorf("status = %d, want %d", rec.Code, http.StatusBadRequest)
-	}
+	assertErrorResponse(t, rec, rest.CodeMissingParameter)
 }
 
 func TestScrobbleHandler_InvalidTime(t *testing.T) {
@@ -82,7 +82,5 @@ func TestScrobbleHandler_InvalidTime(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.ScrobbleHandler(rec, req)
 
-	if rec.Code != http.StatusBadRequest {
-		t.Errorf("status = %d, want %d", rec.Code, http.StatusBadRequest)
-	}
+	assertErrorResponse(t, rec, rest.CodeGeneric)
 }

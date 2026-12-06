@@ -4,9 +4,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/raloonsoc/sonora/internal/db/sqlc"
+	"github.com/raloonsoc/sonora/internal/rest"
 )
 
 func TestCreatePlaylistHandler_ByName(t *testing.T) {
@@ -15,7 +18,7 @@ func TestCreatePlaylistHandler_ByName(t *testing.T) {
 	track := seedArtistAlbumTrack(t, queries, "Track One")
 	h := &Handler{Queries: queries}
 
-	req := httptest.NewRequest(http.MethodGet, "/rest/createPlaylist?u=alice&name=Road+Trip&songId="+track.ID.String(), nil)
+	req := handlerRequest(t, queries, http.MethodGet, "/rest/createPlaylist?u=alice&name=Road+Trip&songId="+track.ID.String())
 	rec := httptest.NewRecorder()
 	h.CreatePlaylistHandler(rec, req)
 
@@ -29,10 +32,14 @@ func TestCreatePlaylistHandler_ByName(t *testing.T) {
 				Name      string `json:"name"`
 				Owner     string `json:"owner"`
 				SongCount int    `json:"songCount"`
+				Duration  int    `json:"duration"`
+				Entry     []struct {
+					ID string `json:"id"`
+				} `json:"entry"`
 			} `json:"playlist"`
 		} `json:"subsonic-response"`
 	}
-	req2 := httptest.NewRequest(http.MethodGet, "/rest/createPlaylist?u=alice&name=Road+Trip&songId="+track.ID.String()+"&f=json", nil)
+	req2 := handlerRequest(t, queries, http.MethodGet, "/rest/createPlaylist?u=alice&name=Road+Trip&songId="+track.ID.String()+"&f=json")
 	rec2 := httptest.NewRecorder()
 	h.CreatePlaylistHandler(rec2, req2)
 	if err := json.Unmarshal(rec2.Body.Bytes(), &payload); err != nil {
@@ -48,10 +55,51 @@ func TestCreatePlaylistHandler_ByName(t *testing.T) {
 	if payload.SubsonicResponse.Playlist.SongCount != 1 {
 		t.Errorf("songCount = %d, want 1", payload.SubsonicResponse.Playlist.SongCount)
 	}
+	if payload.SubsonicResponse.Playlist.Duration != 180 {
+		t.Errorf("duration = %d, want 180", payload.SubsonicResponse.Playlist.Duration)
+	}
+	if entries := payload.SubsonicResponse.Playlist.Entry; len(entries) != 1 || entries[0].ID != track.ID.String() {
+		t.Errorf("entry = %+v, want the created track", entries)
+	}
 
 	playlists, err := queries.ListPlaylistsByOwner(t.Context(), user.ID)
 	if err != nil || len(playlists) != 2 { // one from each request above
 		t.Fatalf("ListPlaylistsByOwner: %v, %d playlists", err, len(playlists))
+	}
+}
+
+func TestCreatePlaylistHandler_FormPostRepeatedSongIDs(t *testing.T) {
+	queries := testQueries(t)
+	user := seedUser(t, queries, "alice", "pw")
+	trackA := seedArtistAlbumTrack(t, queries, "Track A")
+	trackB := seedArtistAlbumTrack(t, queries, "Track B")
+	h := &Handler{Queries: queries}
+
+	form := url.Values{"name": {"Road Trip"}, "f": {"json"}}
+	form.Add("songId", trackA.ID.String())
+	form.Add("songId", trackB.ID.String())
+	req := httptest.NewRequest(http.MethodPost, "/rest/createPlaylist", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req = withContextUser(req, user)
+	rec := httptest.NewRecorder()
+	h.CreatePlaylistHandler(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	var payload struct {
+		SubsonicResponse struct {
+			Playlist struct {
+				SongCount int `json:"songCount"`
+			} `json:"playlist"`
+		} `json:"subsonic-response"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decoding response: %v\nbody: %s", err, rec.Body.String())
+	}
+	if payload.SubsonicResponse.Playlist.SongCount != 2 {
+		t.Errorf("songCount = %d, want 2", payload.SubsonicResponse.Playlist.SongCount)
 	}
 }
 
@@ -60,13 +108,11 @@ func TestCreatePlaylistHandler_MissingNameAndID(t *testing.T) {
 	seedUser(t, queries, "alice", "pw")
 	h := &Handler{Queries: queries}
 
-	req := httptest.NewRequest(http.MethodGet, "/rest/createPlaylist?u=alice", nil)
+	req := handlerRequest(t, queries, http.MethodGet, "/rest/createPlaylist?u=alice")
 	rec := httptest.NewRecorder()
 	h.CreatePlaylistHandler(rec, req)
 
-	if rec.Code != http.StatusBadRequest {
-		t.Errorf("status = %d, want %d", rec.Code, http.StatusBadRequest)
-	}
+	assertErrorResponse(t, rec, rest.CodeMissingParameter)
 }
 
 func TestCreatePlaylistHandler_ReplacesTracksWhenGivenExistingID(t *testing.T) {
@@ -86,7 +132,7 @@ func TestCreatePlaylistHandler_ReplacesTracksWhenGivenExistingID(t *testing.T) {
 	}
 
 	h := &Handler{Queries: queries}
-	req := httptest.NewRequest(http.MethodGet, "/rest/createPlaylist?u=alice&playlistId="+pl.ID.String()+"&songId="+trackB.ID.String(), nil)
+	req := handlerRequest(t, queries, http.MethodGet, "/rest/createPlaylist?u=alice&playlistId="+pl.ID.String()+"&songId="+trackB.ID.String())
 	rec := httptest.NewRecorder()
 	h.CreatePlaylistHandler(rec, req)
 
@@ -114,13 +160,11 @@ func TestCreatePlaylistHandler_CannotReplaceAnotherUsersPlaylist(t *testing.T) {
 	}
 
 	h := &Handler{Queries: queries}
-	req := httptest.NewRequest(http.MethodGet, "/rest/createPlaylist?u=mallory&playlistId="+pl.ID.String(), nil)
+	req := handlerRequest(t, queries, http.MethodGet, "/rest/createPlaylist?u=mallory&playlistId="+pl.ID.String())
 	rec := httptest.NewRecorder()
 	h.CreatePlaylistHandler(rec, req)
 
-	if rec.Code != http.StatusForbidden {
-		t.Errorf("status = %d, want %d", rec.Code, http.StatusForbidden)
-	}
+	assertErrorResponse(t, rec, rest.CodeNotAuthorized)
 }
 
 func TestGetPlaylistsHandler_OnlyReturnsCallersPlaylists(t *testing.T) {
@@ -133,7 +177,7 @@ func TestGetPlaylistsHandler_OnlyReturnsCallersPlaylists(t *testing.T) {
 	}
 
 	h := &Handler{Queries: queries}
-	req := httptest.NewRequest(http.MethodGet, "/rest/getPlaylists?u=bob&f=json", nil)
+	req := handlerRequest(t, queries, http.MethodGet, "/rest/getPlaylists?u=bob&f=json")
 	rec := httptest.NewRecorder()
 	h.GetPlaylistsHandler(rec, req)
 
@@ -170,7 +214,7 @@ func TestGetPlaylistHandler_OwnerCanReadPrivate(t *testing.T) {
 	}
 
 	h := &Handler{Queries: queries}
-	req := httptest.NewRequest(http.MethodGet, "/rest/getPlaylist?u=alice&id="+pl.ID.String()+"&f=json", nil)
+	req := handlerRequest(t, queries, http.MethodGet, "/rest/getPlaylist?u=alice&id="+pl.ID.String()+"&f=json")
 	rec := httptest.NewRecorder()
 	h.GetPlaylistHandler(rec, req)
 
@@ -190,13 +234,11 @@ func TestGetPlaylistHandler_StrangerCannotReadPrivate(t *testing.T) {
 	}
 
 	h := &Handler{Queries: queries}
-	req := httptest.NewRequest(http.MethodGet, "/rest/getPlaylist?u=mallory&id="+pl.ID.String(), nil)
+	req := handlerRequest(t, queries, http.MethodGet, "/rest/getPlaylist?u=mallory&id="+pl.ID.String())
 	rec := httptest.NewRecorder()
 	h.GetPlaylistHandler(rec, req)
 
-	if rec.Code != http.StatusForbidden {
-		t.Errorf("status = %d, want %d", rec.Code, http.StatusForbidden)
-	}
+	assertErrorResponse(t, rec, rest.CodeNotAuthorized)
 }
 
 func TestGetPlaylistHandler_StrangerCanReadPublic(t *testing.T) {
@@ -210,7 +252,7 @@ func TestGetPlaylistHandler_StrangerCanReadPublic(t *testing.T) {
 	}
 
 	h := &Handler{Queries: queries}
-	req := httptest.NewRequest(http.MethodGet, "/rest/getPlaylist?u=bob&id="+pl.ID.String(), nil)
+	req := handlerRequest(t, queries, http.MethodGet, "/rest/getPlaylist?u=bob&id="+pl.ID.String())
 	rec := httptest.NewRecorder()
 	h.GetPlaylistHandler(rec, req)
 
@@ -238,7 +280,7 @@ func TestGetPlaylistHandler_ComputesTotalDurationFromTracks(t *testing.T) {
 	}
 
 	h := &Handler{Queries: queries}
-	req := httptest.NewRequest(http.MethodGet, "/rest/getPlaylist?u=alice&id="+pl.ID.String()+"&f=json", nil)
+	req := handlerRequest(t, queries, http.MethodGet, "/rest/getPlaylist?u=alice&id="+pl.ID.String()+"&f=json")
 	rec := httptest.NewRecorder()
 	h.GetPlaylistHandler(rec, req)
 
@@ -273,18 +315,16 @@ func TestDeletePlaylistHandler_OnlyOwnerCanDelete(t *testing.T) {
 
 	h := &Handler{Queries: queries}
 
-	req := httptest.NewRequest(http.MethodGet, "/rest/deletePlaylist?u=mallory&id="+pl.ID.String(), nil)
+	req := handlerRequest(t, queries, http.MethodGet, "/rest/deletePlaylist?u=mallory&id="+pl.ID.String())
 	rec := httptest.NewRecorder()
 	h.DeletePlaylistHandler(rec, req)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("stranger delete: status = %d, want %d", rec.Code, http.StatusForbidden)
-	}
+	assertErrorResponse(t, rec, rest.CodeNotAuthorized)
 
 	if _, err := queries.GetPlaylist(t.Context(), pl.ID); err != nil {
 		t.Fatal("playlist was deleted despite a forbidden request")
 	}
 
-	req2 := httptest.NewRequest(http.MethodGet, "/rest/deletePlaylist?u=alice&id="+pl.ID.String(), nil)
+	req2 := handlerRequest(t, queries, http.MethodGet, "/rest/deletePlaylist?u=alice&id="+pl.ID.String())
 	rec2 := httptest.NewRecorder()
 	h.DeletePlaylistHandler(rec2, req2)
 	if rec2.Code != http.StatusOK {
@@ -305,7 +345,7 @@ func TestUpdatePlaylistHandler_RenameAndVisibility(t *testing.T) {
 	}
 
 	h := &Handler{Queries: queries}
-	req := httptest.NewRequest(http.MethodGet, "/rest/updatePlaylist?u=alice&playlistId="+pl.ID.String()+"&name=New+Name&public=true", nil)
+	req := handlerRequest(t, queries, http.MethodGet, "/rest/updatePlaylist?u=alice&playlistId="+pl.ID.String()+"&name=New+Name&public=true")
 	rec := httptest.NewRecorder()
 	h.UpdatePlaylistHandler(rec, req)
 
@@ -346,7 +386,7 @@ func TestUpdatePlaylistHandler_AddAndRemoveTracks(t *testing.T) {
 
 	h := &Handler{Queries: queries}
 	// Remove trackA (position 0), add trackC.
-	req := httptest.NewRequest(http.MethodGet, "/rest/updatePlaylist?u=alice&playlistId="+pl.ID.String()+"&songIndexToRemove=0&songIdToAdd="+trackC.ID.String(), nil)
+	req := handlerRequest(t, queries, http.MethodGet, "/rest/updatePlaylist?u=alice&playlistId="+pl.ID.String()+"&songIndexToRemove=0&songIdToAdd="+trackC.ID.String())
 	rec := httptest.NewRecorder()
 	h.UpdatePlaylistHandler(rec, req)
 
@@ -384,13 +424,11 @@ func TestUpdatePlaylistHandler_ForbiddenForNonOwner(t *testing.T) {
 	}
 
 	h := &Handler{Queries: queries}
-	req := httptest.NewRequest(http.MethodGet, "/rest/updatePlaylist?u=mallory&playlistId="+pl.ID.String()+"&name=Hijacked", nil)
+	req := handlerRequest(t, queries, http.MethodGet, "/rest/updatePlaylist?u=mallory&playlistId="+pl.ID.String()+"&name=Hijacked")
 	rec := httptest.NewRecorder()
 	h.UpdatePlaylistHandler(rec, req)
 
-	if rec.Code != http.StatusForbidden {
-		t.Errorf("status = %d, want %d", rec.Code, http.StatusForbidden)
-	}
+	assertErrorResponse(t, rec, rest.CodeNotAuthorized)
 
 	unchanged, err := queries.GetPlaylist(t.Context(), pl.ID)
 	if err != nil {

@@ -7,6 +7,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/raloonsoc/sonora/internal/rest"
 )
 
 // seedTrackWithLRC is like seedArtistAlbumTrack, but points the track at a
@@ -106,7 +108,7 @@ func TestLyricsHandler_NoLocalFileAndFallbackDisabled(t *testing.T) {
 		SubsonicResponse struct {
 			LyricsList struct {
 				StructuredLyrics []struct {
-					Line []any `json:"line"`
+					Line json.RawMessage `json:"line"`
 				} `json:"structuredLyrics"`
 			} `json:"lyricsList"`
 		} `json:"subsonic-response"`
@@ -114,8 +116,8 @@ func TestLyricsHandler_NoLocalFileAndFallbackDisabled(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
 		t.Fatalf("decoding JSON response: %v\nbody: %s", err, rec.Body.String())
 	}
-	if len(payload.SubsonicResponse.LyricsList.StructuredLyrics[0].Line) != 0 {
-		t.Errorf("got %d lines for a track with no .lrc and no fallback, want 0", len(payload.SubsonicResponse.LyricsList.StructuredLyrics[0].Line))
+	if got := string(payload.SubsonicResponse.LyricsList.StructuredLyrics[0].Line); got != "[]" {
+		t.Errorf("line = %s, want an empty array for a track with no .lrc and no fallback", got)
 	}
 }
 
@@ -128,9 +130,7 @@ func TestLyricsHandler_TrackNotFound(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.LyricsHandler(rec, req)
 
-	if rec.Code != http.StatusNotFound {
-		t.Errorf("status = %d, want %d", rec.Code, http.StatusNotFound)
-	}
+	assertErrorResponse(t, rec, rest.CodeDataNotFound)
 }
 
 func TestLegacyLyricsHandler_MatchesByTitleAndArtist(t *testing.T) {
@@ -205,7 +205,5 @@ func TestLegacyLyricsHandler_MissingTitle(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.LegacyLyricsHandler(rec, req)
 
-	if rec.Code != http.StatusBadRequest {
-		t.Errorf("status = %d, want %d", rec.Code, http.StatusBadRequest)
-	}
+	assertErrorResponse(t, rec, rest.CodeMissingParameter)
 }

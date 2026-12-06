@@ -4,9 +4,9 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/raloonsoc/sonora/internal/db/sqlc"
 	"github.com/raloonsoc/sonora/internal/lyrics"
+	"github.com/raloonsoc/sonora/internal/rest"
 )
 
 type lyricsListSubsonicResponse struct {
@@ -42,38 +42,30 @@ type legacyLyrics struct {
 }
 
 func (h *Handler) LyricsHandler(w http.ResponseWriter, r *http.Request) {
-	idParam := r.URL.Query().Get("id")
-	if idParam == "" {
-		http.Error(w, "bad request", http.StatusBadRequest)
-		return
-	}
-
-	var id pgtype.UUID
-
-	if err := id.Scan(idParam); err != nil {
-		http.Error(w, "invalid id", http.StatusBadRequest)
+	id, ok := uuidParam(w, r, "id")
+	if !ok {
 		return
 	}
 
 	track, err := h.Queries.GetTrack(r.Context(), id)
 	if err != nil {
-		http.Error(w, "invalid track", http.StatusNotFound)
+		writeError(w, r, rest.CodeDataNotFound, "song not found")
 		return
 	}
 
 	artist, err := h.Queries.GetArtist(r.Context(), track.ArtistID)
 	if err != nil {
-		http.Error(w, "invalid artist", http.StatusNotFound)
+		writeError(w, r, rest.CodeDataNotFound, "artist not found")
 		return
 	}
 
 	lines, err := lyrics.Lookup(r.Context(), track.Path, artist.Name, track.Title, "", int(track.DurationSeconds), h.LyricsLRCLIBFallback)
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		writeError(w, r, rest.CodeGeneric, "internal error")
 		return
 	}
 
-	var respLines []lyricLine
+	respLines := make([]lyricLine, 0, len(lines))
 
 	for _, line := range lines {
 		respLines = append(respLines, lyricLine{
@@ -100,19 +92,18 @@ func (h *Handler) LyricsHandler(w http.ResponseWriter, r *http.Request) {
 // lookup by free-text artist/title (no id) instead of a track id, and a
 // flat plain-text response instead of structuredLyrics.
 func (h *Handler) LegacyLyricsHandler(w http.ResponseWriter, r *http.Request) {
-	artistParam := r.URL.Query().Get("artist")
-	titleParam := r.URL.Query().Get("title")
-	if titleParam == "" {
-		http.Error(w, "bad request", http.StatusBadRequest)
+	artistParam := param(r, "artist")
+	titleParam, ok := requiredParam(w, r, "title")
+	if !ok {
 		return
 	}
 
-	candidates, err := h.Queries.SearchTracks(r.Context(), sqlc.SearchTracksParams{
-		Column1: pgtype.Text{String: titleParam, Valid: true},
-		Limit:   50,
+	candidates, err := h.Queries.SearchTracksByTitle(r.Context(), sqlc.SearchTracksByTitleParams{
+		Query:    titleParam,
+		RowLimit: 50,
 	})
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		writeError(w, r, rest.CodeGeneric, "internal error")
 		return
 	}
 
@@ -122,7 +113,7 @@ func (h *Handler) LegacyLyricsHandler(w http.ResponseWriter, r *http.Request) {
 	for _, candidate := range candidates {
 		candidateArtist, err := h.Queries.GetArtist(r.Context(), candidate.ArtistID)
 		if err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			writeError(w, r, rest.CodeGeneric, "internal error")
 			return
 		}
 
@@ -144,7 +135,7 @@ func (h *Handler) LegacyLyricsHandler(w http.ResponseWriter, r *http.Request) {
 
 	lines, err := lyrics.Lookup(r.Context(), track.Path, artist.Name, track.Title, "", int(track.DurationSeconds), h.LyricsLRCLIBFallback)
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		writeError(w, r, rest.CodeGeneric, "internal error")
 		return
 	}
 

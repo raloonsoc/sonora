@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/raloonsoc/sonora/internal/db/sqlc"
+	"github.com/raloonsoc/sonora/internal/rest"
 )
 
 type playlistsSubsonicResponse struct {
@@ -48,18 +49,14 @@ type playlistWithSongs struct {
 }
 
 func (h *Handler) GetPlaylistsHandler(w http.ResponseWriter, r *http.Request) {
-
-	username := r.URL.Query().Get("u")
-
-	user, err := h.Queries.GetUserByUsername(r.Context(), username)
-	if err != nil {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	user, ok := currentUser(w, r)
+	if !ok {
 		return
 	}
 
 	playlists, err := h.Queries.ListPlaylistsByOwner(r.Context(), user.ID)
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		writeError(w, r, rest.CodeGeneric, "internal error")
 		return
 	}
 
@@ -68,7 +65,7 @@ func (h *Handler) GetPlaylistsHandler(w http.ResponseWriter, r *http.Request) {
 		items = append(items, playlistItem{
 			ID:        p.ID.String(),
 			Name:      p.Name,
-			Owner:     username,
+			Owner:     user.Username,
 			Public:    p.Public,
 			Created:   p.CreatedAt.Time,
 			Changed:   p.UpdatedAt.Time,
@@ -84,102 +81,56 @@ func (h *Handler) GetPlaylistsHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) GetPlaylistHandler(w http.ResponseWriter, r *http.Request) {
-	idParam := r.URL.Query().Get("id")
-	if idParam == "" {
-		http.Error(w, "bad request", http.StatusBadRequest)
-		return
-	}
-
-	var playlistId pgtype.UUID
-	if err := playlistId.Scan(idParam); err != nil {
-		http.Error(w, "invalid id", http.StatusBadRequest)
+	playlistId, ok := uuidParam(w, r, "id")
+	if !ok {
 		return
 	}
 
 	playlist, err := h.Queries.GetPlaylist(r.Context(), playlistId)
 	if err != nil {
-		http.Error(w, "invalid playlist", http.StatusBadRequest)
+		writeError(w, r, rest.CodeDataNotFound, "playlist not found")
 		return
 	}
 
-	username := r.URL.Query().Get("u")
-
-	user, err := h.Queries.GetUserByUsername(r.Context(), username)
-	if err != nil {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	user, ok := currentUser(w, r)
+	if !ok {
 		return
 	}
 	if playlist.OwnerID != user.ID && !playlist.Public {
-		http.Error(w, "forbidden", http.StatusForbidden)
+		writeError(w, r, rest.CodeNotAuthorized, "playlist is not public")
 		return
 	}
 
 	tracks, err := h.Queries.ListPlaylistTracks(r.Context(), playlistId)
 	if err != nil {
-		http.Error(w, "invalid tracks", http.StatusBadRequest)
+		writeError(w, r, rest.CodeGeneric, "internal error")
 		return
 	}
 
-	var songs []songEntry
+	ids := make([]pgtype.UUID, 0, len(tracks))
+	for _, playlistTrack := range tracks {
+		ids = append(ids, playlistTrack.TrackID)
+	}
+	rows, err := h.tracksByIDs(r.Context(), ids)
+	if err != nil {
+		writeError(w, r, rest.CodeGeneric, "internal error")
+		return
+	}
 	totalDuration := 0
-	for _, pt := range tracks {
-		track, err := h.Queries.GetTrack(r.Context(), pt.TrackID)
-		if err != nil {
-			continue
-		}
-		album, err := h.Queries.GetAlbum(r.Context(), track.AlbumID)
-		if err != nil {
-			continue
-		}
-		artist, err := h.Queries.GetArtist(r.Context(), track.ArtistID)
-		if err != nil {
-			continue
-		}
-		linkedArtists, err := h.Queries.ListArtistsByTrack(r.Context(), track.ID)
-		if err != nil {
-			continue
-		}
-		artistRefs, displayArtist := artistRefsAndDisplay(linkedArtists)
-
-		year := 0
-		if album.ReleaseYear.Valid {
-			year = int(album.ReleaseYear.Int32)
-		}
-
-		songs = append(songs, songEntry{
-			ID:            track.ID.String(),
-			Title:         track.Title,
-			Album:         album.Title,
-			AlbumID:       album.ID.String(),
-			Artist:        artist.Name,
-			ArtistID:      artist.ID.String(),
-			CoverArt:      album.ID.String(),
-			Track:         int(track.TrackNumber),
-			Duration:      int(track.DurationSeconds),
-			Suffix:        track.Format,
-			ContentType:   contentTypeForFormat(track.Format),
-			IsDir:         false,
-			Type:          "music",
-			Genre:         track.Genre,
-			DiscNumber:    int(track.DiscNumber),
-			BitDepth:      int(track.BitDepth),
-			SamplingRate:  int(track.SampleRate),
-			ChannelCount:  int(track.Channels),
-			Path:          track.Path,
-			Year:          year,
-			BitRate:       int(track.BitRate),
-			Size:          int(track.SizeBytes),
-			Artists:       artistRefs,
-			DisplayArtist: displayArtist,
-		})
+	for _, track := range rows {
 		totalDuration += int(track.DurationSeconds)
+	}
+	songs, err := h.songEntries(r.Context(), user.ID, rows)
+	if err != nil {
+		writeError(w, r, rest.CodeGeneric, "internal error")
+		return
 	}
 	encodeResponse(w, r, playlistWithSongsSubsonicResponse{
 		baseResponse: newBaseResponse(),
 		Playlist: playlistWithSongs{
 			ID:        playlist.ID.String(),
 			Name:      playlist.Name,
-			Owner:     username,
+			Owner:     user.Username,
 			Public:    playlist.Public,
 			Created:   playlist.CreatedAt.Time,
 			Changed:   playlist.UpdatedAt.Time,
@@ -192,38 +143,28 @@ func (h *Handler) GetPlaylistHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) DeletePlaylistHandler(w http.ResponseWriter, r *http.Request) {
-	idParam := r.URL.Query().Get("id")
-	if idParam == "" {
-		http.Error(w, "bad request", http.StatusBadRequest)
-		return
-	}
-
-	var playlistId pgtype.UUID
-	if err := playlistId.Scan(idParam); err != nil {
-		http.Error(w, "invalid id", http.StatusBadRequest)
+	playlistId, ok := uuidParam(w, r, "id")
+	if !ok {
 		return
 	}
 
 	playlist, err := h.Queries.GetPlaylist(r.Context(), playlistId)
 	if err != nil {
-		http.Error(w, "invalid playlist", http.StatusBadRequest)
+		writeError(w, r, rest.CodeDataNotFound, "playlist not found")
 		return
 	}
 
-	username := r.URL.Query().Get("u")
-
-	user, err := h.Queries.GetUserByUsername(r.Context(), username)
-	if err != nil {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	user, ok := currentUser(w, r)
+	if !ok {
 		return
 	}
 	if playlist.OwnerID != user.ID {
-		http.Error(w, "forbidden", http.StatusForbidden)
+		writeError(w, r, rest.CodeNotAuthorized, "playlist is not owned by the user")
 		return
 	}
 
 	if err := h.Queries.DeletePlaylist(r.Context(), playlistId); err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		writeError(w, r, rest.CodeGeneric, "internal error")
 		return
 	}
 
@@ -231,24 +172,21 @@ func (h *Handler) DeletePlaylistHandler(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) CreatePlaylistHandler(w http.ResponseWriter, r *http.Request) {
+	playlistIdParam := param(r, "playlistId")
+	nameParam := param(r, "name")
+	songIds := params(r, "songId")
 
-	playlistIdParam := r.URL.Query().Get("playlistId")
-	nameParam := r.URL.Query().Get("name")
-	songIds := r.URL.Query()["songId"]
-
-	username := r.URL.Query().Get("u")
-
-	user, err := h.Queries.GetUserByUsername(r.Context(), username)
-	if err != nil {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	user, ok := currentUser(w, r)
+	if !ok {
 		return
 	}
 
 	var playlist sqlc.Playlist
+	var err error
 
 	if playlistIdParam == "" {
 		if nameParam == "" {
-			http.Error(w, "playlistId or name required", http.StatusBadRequest)
+			writeError(w, r, rest.CodeMissingParameter, "required parameter is missing: name or playlistId")
 			return
 		}
 		playlist, err = h.Queries.CreatePlaylist(r.Context(), sqlc.CreatePlaylistParams{
@@ -257,94 +195,110 @@ func (h *Handler) CreatePlaylistHandler(w http.ResponseWriter, r *http.Request) 
 			Public:  false,
 		})
 		if err != nil {
-			http.Error(w, "invalid playlistId", http.StatusBadRequest)
+			writeError(w, r, rest.CodeGeneric, "internal error")
 			return
 		}
 	} else {
-		var playlistId pgtype.UUID
-		if err := playlistId.Scan(playlistIdParam); err != nil {
-			http.Error(w, "invalid playlistId", http.StatusBadRequest)
+		playlistId, err := parseUUID(playlistIdParam)
+		if err != nil {
+			writeError(w, r, rest.CodeGeneric, "invalid playlistId")
 			return
 		}
 		playlist, err = h.Queries.GetPlaylist(r.Context(), playlistId)
 		if err != nil {
-			http.Error(w, "invalid playlist", http.StatusBadRequest)
+			writeError(w, r, rest.CodeDataNotFound, "playlist not found")
 			return
 		}
 		if playlist.OwnerID != user.ID {
-			http.Error(w, "forbidden", http.StatusForbidden)
+			writeError(w, r, rest.CodeNotAuthorized, "playlist is not owned by the user")
 			return
 		}
 		if err := h.Queries.ClearPlaylistTracks(r.Context(), playlist.ID); err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			writeError(w, r, rest.CodeGeneric, "internal error")
 			return
 		}
 	}
 
+	trackIDs := make([]pgtype.UUID, 0, len(songIds))
 	for i, sid := range songIds {
-		var trackId pgtype.UUID
-		if err := trackId.Scan(sid); err != nil {
-			http.Error(w, "invalid songId", http.StatusBadRequest)
+		trackId, err := parseUUID(sid)
+		if err != nil {
+			writeError(w, r, rest.CodeGeneric, "invalid songId")
 			return
 		}
+		trackIDs = append(trackIDs, trackId)
 		if _, err := h.Queries.AddPlaylistTrack(r.Context(), sqlc.AddPlaylistTrackParams{
 			PlaylistID: playlist.ID,
 			TrackID:    trackId,
 			Position:   int32(i),
 		}); err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			writeError(w, r, rest.CodeGeneric, "internal error")
 			return
 		}
 	}
+
+	tracks, err := h.tracksByIDs(r.Context(), trackIDs)
+	if err != nil {
+		writeError(w, r, rest.CodeGeneric, "internal error")
+		return
+	}
+	songs, err := h.songEntries(r.Context(), user.ID, tracks)
+	if err != nil {
+		writeError(w, r, rest.CodeGeneric, "internal error")
+		return
+	}
+	duration := 0
+	for _, track := range tracks {
+		duration += int(track.DurationSeconds)
+	}
+
 	encodeResponse(w, r, playlistWithSongsSubsonicResponse{
 		baseResponse: newBaseResponse(),
 		Playlist: playlistWithSongs{
 			ID:        playlist.ID.String(),
 			Name:      playlist.Name,
-			Owner:     username,
+			Owner:     user.Username,
 			Public:    playlist.Public,
 			Created:   playlist.CreatedAt.Time,
 			Changed:   playlist.UpdatedAt.Time,
-			SongCount: len(songIds),
+			SongCount: len(tracks),
+			Duration:  duration,
+			Entry:     songs,
 		},
 	})
 
 }
 
 func (h *Handler) UpdatePlaylistHandler(w http.ResponseWriter, r *http.Request) {
-	playlistIdParam := r.URL.Query().Get("playlistId")
-	if playlistIdParam == "" {
-		http.Error(w, "bad request", http.StatusBadRequest)
+	playlistIdParam, ok := requiredParam(w, r, "playlistId")
+	if !ok {
 		return
 	}
 
-	var playlistId pgtype.UUID
-	if err := playlistId.Scan(playlistIdParam); err != nil {
-		http.Error(w, "invalid id", http.StatusBadRequest)
+	playlistId, err := parseUUID(playlistIdParam)
+	if err != nil {
+		writeError(w, r, rest.CodeGeneric, "invalid id")
 		return
 	}
 
 	playlist, err := h.Queries.GetPlaylist(r.Context(), playlistId)
 	if err != nil {
-		http.Error(w, "invalid playlist", http.StatusBadRequest)
+		writeError(w, r, rest.CodeDataNotFound, "playlist not found")
 		return
 	}
 
-	username := r.URL.Query().Get("u")
-
-	user, err := h.Queries.GetUserByUsername(r.Context(), username)
-	if err != nil {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	user, ok := currentUser(w, r)
+	if !ok {
 		return
 	}
 
 	if playlist.OwnerID != user.ID {
-		http.Error(w, "forbidden", http.StatusForbidden)
+		writeError(w, r, rest.CodeNotAuthorized, "playlist is not owned by the user")
 		return
 	}
 
-	nameParam := r.URL.Query().Get("name")
-	publicParam := r.URL.Query().Get("public")
+	nameParam := param(r, "name")
+	publicParam := param(r, "public")
 
 	effectiveName := playlist.Name
 	if nameParam != "" {
@@ -361,15 +315,15 @@ func (h *Handler) UpdatePlaylistHandler(w http.ResponseWriter, r *http.Request) 
 		Public: effectivePublic,
 	})
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		writeError(w, r, rest.CodeGeneric, "internal error")
 		return
 	}
-	indicesToRemove := r.URL.Query()["songIndexToRemove"]
+	indicesToRemove := params(r, "songIndexToRemove")
 	positions := make([]int, 0, len(indicesToRemove))
 	for _, idxStr := range indicesToRemove {
 		pos, err := strconv.Atoi(idxStr)
 		if err != nil {
-			http.Error(w, "invalid songIndexToRemove", http.StatusBadRequest)
+			writeError(w, r, rest.CodeGeneric, "invalid songIndexToRemove")
 			return
 		}
 		positions = append(positions, pos)
@@ -381,29 +335,29 @@ func (h *Handler) UpdatePlaylistHandler(w http.ResponseWriter, r *http.Request) 
 			PlaylistID: playlistId,
 			Position:   int32(pos),
 		}); err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			writeError(w, r, rest.CodeGeneric, "internal error")
 			return
 		}
 		if err := h.Queries.ShiftPlaylistTracksAfterPosition(r.Context(), sqlc.ShiftPlaylistTracksAfterPositionParams{
 			PlaylistID: playlistId,
 			Position:   int32(pos),
 		}); err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			writeError(w, r, rest.CodeGeneric, "internal error")
 			return
 		}
 	}
 
-	songIdsToAdd := r.URL.Query()["songIdToAdd"]
+	songIdsToAdd := params(r, "songIdToAdd")
 	count, err := h.Queries.CountPlaylistTracks(r.Context(), playlistId)
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		writeError(w, r, rest.CodeGeneric, "internal error")
 		return
 	}
 
 	for i, sid := range songIdsToAdd {
-		var trackId pgtype.UUID
-		if err := trackId.Scan(sid); err != nil {
-			http.Error(w, "invalid songIdToAdd", http.StatusBadRequest)
+		trackId, err := parseUUID(sid)
+		if err != nil {
+			writeError(w, r, rest.CodeGeneric, "invalid songIdToAdd")
 			return
 		}
 		if _, err := h.Queries.AddPlaylistTrack(r.Context(), sqlc.AddPlaylistTrackParams{
@@ -411,7 +365,7 @@ func (h *Handler) UpdatePlaylistHandler(w http.ResponseWriter, r *http.Request) 
 			TrackID:    trackId,
 			Position:   int32(count) + int32(i),
 		}); err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			writeError(w, r, rest.CodeGeneric, "internal error")
 			return
 		}
 	}

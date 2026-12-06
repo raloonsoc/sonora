@@ -7,15 +7,16 @@ import (
 	"testing"
 
 	"github.com/raloonsoc/sonora/internal/db/sqlc"
+	"github.com/raloonsoc/sonora/internal/rest"
 )
 
-func TestGetAlbumListHandler_AlphabeticalIsDefault(t *testing.T) {
+func TestGetAlbumListHandler_AlphabeticalByName(t *testing.T) {
 	queries := testQueries(t)
 	seedUser(t, queries, "alice", "pw")
 	seedArtistAlbumTrack(t, queries, "Track One")
 
 	h := &Handler{Queries: queries}
-	req := httptest.NewRequest(http.MethodGet, "/rest/getAlbumList2?u=alice&f=json", nil)
+	req := handlerRequest(t, queries, http.MethodGet, "/rest/getAlbumList2?u=alice&type=alphabeticalByName&f=json")
 	rec := httptest.NewRecorder()
 	h.GetAlbumListHandler(rec, req)
 
@@ -51,7 +52,7 @@ func TestGetAlbumListHandler_MarksStarredAlbums(t *testing.T) {
 	}
 
 	h := &Handler{Queries: queries}
-	req := httptest.NewRequest(http.MethodGet, "/rest/getAlbumList2?u=alice&f=json", nil)
+	req := handlerRequest(t, queries, http.MethodGet, "/rest/getAlbumList2?u=alice&type=alphabeticalByName&f=json")
 	rec := httptest.NewRecorder()
 	h.GetAlbumListHandler(rec, req)
 
@@ -70,17 +71,15 @@ func TestGetAlbumListHandler_MarksStarredAlbums(t *testing.T) {
 	}
 }
 
-func TestGetAlbumListHandler_UnknownUser(t *testing.T) {
+func TestGetAlbumListHandler_RequiresAuthenticatedUser(t *testing.T) {
 	queries := testQueries(t)
 	h := &Handler{Queries: queries}
 
-	req := httptest.NewRequest(http.MethodGet, "/rest/getAlbumList2?u=ghost", nil)
+	req := httptest.NewRequest(http.MethodGet, "/rest/getAlbumList2", nil)
 	rec := httptest.NewRecorder()
 	h.GetAlbumListHandler(rec, req)
 
-	if rec.Code != http.StatusUnauthorized {
-		t.Errorf("status = %d, want %d", rec.Code, http.StatusUnauthorized)
-	}
+	assertErrorResponse(t, rec, rest.CodeNotAuthorized)
 }
 
 func TestGetGenresHandler_AggregatesCounts(t *testing.T) {

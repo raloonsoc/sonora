@@ -1,59 +1,102 @@
 package subsonic
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"net/http"
 	"os"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/raloonsoc/sonora/internal/rest"
 )
 
 func (h *Handler) GetCoverArtHandler(w http.ResponseWriter, r *http.Request) {
-	idParam := r.URL.Query().Get("id")
-	if idParam == "" {
-		http.Error(w, "bad request", http.StatusBadRequest)
+	id, ok := uuidParam(w, r, "id")
+	if !ok {
 		return
 	}
-	var albumId pgtype.UUID
-	if err := albumId.Scan(idParam); err != nil {
-		http.Error(w, "invalid id", http.StatusBadRequest)
-		return
-	}
+	h.serveCoverArt(w, r, id)
+}
 
-	album, err := h.Queries.GetAlbum(r.Context(), albumId)
+// ImageHandler serves artwork through a signed, unauthenticated URL so that
+// external metadata clients can load it without Subsonic credentials.
+func (h *Handler) ImageHandler(w http.ResponseWriter, r *http.Request) {
+	id, err := parseUUID(r.PathValue("id"))
+	if err != nil || !h.validImageSignature(id.String(), r.URL.Query().Get("sig")) {
+		http.NotFound(w, r)
+		return
+	}
+	h.serveCoverArt(w, r, id)
+}
+
+func (h *Handler) imageSignature(id string) string {
+	mac := hmac.New(sha256.New, []byte(h.JWTSecret))
+	_, _ = mac.Write([]byte("img:" + id))
+	return hex.EncodeToString(mac.Sum(nil)[:16])
+}
+
+func (h *Handler) validImageSignature(id, signature string) bool {
+	return signature != "" && hmac.Equal([]byte(signature), []byte(h.imageSignature(id)))
+}
+
+func (h *Handler) imageURL(r *http.Request, id pgtype.UUID) string {
+	return h.baseURL(r) + "/img/" + id.String() + "?sig=" + h.imageSignature(id.String())
+}
+
+func (h *Handler) serveCoverArt(w http.ResponseWriter, r *http.Request, entityID pgtype.UUID) {
+	album, err := h.Queries.GetAlbum(r.Context(), entityID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		h.serveArtistImage(w, r, entityID)
+		return
+	}
 	if err != nil {
-		// Not an album id — try artist next. Artist photos are stored as
-		// a remote URL (Deezer), not a local file, so they're served via
-		// redirect rather than os.Open below.
-		artist, artistErr := h.Queries.GetArtist(r.Context(), albumId)
-		if artistErr != nil {
-			http.Error(w, "not found", http.StatusNotFound)
-			return
-		}
-		if artist.ImageUrl == "" {
-			http.Error(w, "artist image not found", http.StatusNotFound)
-			return
-		}
-		http.Redirect(w, r, artist.ImageUrl, http.StatusFound)
+		writeError(w, r, rest.CodeGeneric, "internal error")
 		return
 	}
 
 	if album.CoverArtPath == "" {
-		http.Error(w, "album cover art not found", http.StatusNotFound)
+		writeError(w, r, rest.CodeDataNotFound, "cover art not found")
 		return
 	}
 
 	file, err := os.Open(album.CoverArtPath)
+	if errors.Is(err, os.ErrNotExist) {
+		writeError(w, r, rest.CodeDataNotFound, "cover art not found")
+		return
+	}
 	if err != nil {
-		http.Error(w, "not found", http.StatusNotFound)
+		writeError(w, r, rest.CodeGeneric, "internal error")
 		return
 	}
 	defer func() { _ = file.Close() }()
 
 	info, err := file.Stat()
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		writeError(w, r, rest.CodeGeneric, "internal error")
 		return
 	}
 
 	http.ServeContent(w, r, info.Name(), info.ModTime(), file)
+}
+
+// serveArtistImage handles the ids that aren't albums. Artist photos are a
+// remote URL (Deezer), so they're served via redirect rather than os.Open.
+func (h *Handler) serveArtistImage(w http.ResponseWriter, r *http.Request, artistID pgtype.UUID) {
+	artist, err := h.Queries.GetArtist(r.Context(), artistID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, r, rest.CodeDataNotFound, "cover art not found")
+		return
+	}
+	if err != nil {
+		writeError(w, r, rest.CodeGeneric, "internal error")
+		return
+	}
+	if artist.ImageUrl == "" {
+		writeError(w, r, rest.CodeDataNotFound, "cover art not found")
+		return
+	}
+	http.Redirect(w, r, artist.ImageUrl, http.StatusFound)
 }

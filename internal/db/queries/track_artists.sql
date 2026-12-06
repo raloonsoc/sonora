@@ -9,6 +9,13 @@ JOIN track_artists ON track_artists.artist_id = artists.id
 WHERE track_artists.track_id = $1
 ORDER BY track_artists.position;
 
+-- name: ListArtistsByTrackIDs :many
+SELECT track_artists.track_id, artists.*
+FROM artists
+JOIN track_artists ON track_artists.artist_id = artists.id
+WHERE track_artists.track_id = ANY($1::uuid[])
+ORDER BY track_artists.track_id, track_artists.position;
+
 -- name: ListTracksByArtistIDIncludingFeatured :many
 SELECT DISTINCT tracks.*
 FROM tracks
