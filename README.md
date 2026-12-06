@@ -49,7 +49,8 @@ It is written in Go and ships as a single static binary, backed by PostgreSQL. N
 - **Polling watcher** that picks up new files on a configurable interval and behaves the same natively or inside a container.
 - **Metadata** read with `ffprobe` from `.flac`, `.mp3`, `.m4a`, `.aac`, `.opus`, `.ogg` and `.wav`.
 - **Cover art** from embedded pictures, with the iTunes Search API as a fallback.
-- **Artist photos** from Deezer's public search, served as OpenSubsonic `artistImageUrl`.
+- **Artist photos** from Deezer's public search, looked up in the background and served as OpenSubsonic `artistImageUrl`.
+- **External metadata** such as similar artists and songs, top songs and album art from Deezer, with local-only fallbacks.
 - **Album grouping** by `album_artist`, and **multi-artist credits** parsed from `&`, `,`, `feat.`, `ft.` and `featuring`.
 - **Duplicate detection** with Chromaprint fingerprints. It warns but never blocks ingestion.
 
@@ -58,7 +59,9 @@ It is written in Go and ships as a single static binary, backed by PostgreSQL. N
 - **Synced lyrics** from local `.lrc` files, with an optional [LRCLIB] fallback.
 - **Playlists**, **favorites** and **scrobbling**.
 - **XML and JSON** responses, and every endpoint served both bare and with the legacy `.view` suffix.
-- **Subsonic token authentication** on every endpoint, with passwords stored as bcrypt plus an AES-256-GCM encrypted copy.
+- **GET and POST** parameters, including OpenSubsonic `formPost` (`application/x-www-form-urlencoded`).
+- **Subsonic authentication** with token or password credentials, with passwords stored as bcrypt plus an AES-256-GCM encrypted copy.
+- **Subsonic error envelopes** with HTTP 200 and a typed `error.code`/`error.message`, including for stream failures.
 
 ### Built to be self-hosted
 
@@ -165,6 +168,7 @@ Sonora is configured with **environment variables only**.
 | `SONORA_DATABASE_URL` | *required* | PostgreSQL connection string. |
 | `SONORA_JWT_SECRET` | *required* | Secret for signing native API tokens. Generate with `openssl rand -base64 32`. |
 | `SONORA_HTTP_ADDR` | `:4533` | Listen address. |
+| `SONORA_PUBLIC_URL` | *(empty)* | Public base URL used in share links, for example `https://music.example.com`. Leave empty to derive it from each request. |
 | `SONORA_LOG_LEVEL` | `info` | Log verbosity. |
 | `SONORA_LIBRARY_PATH` | `/music` | Library root inside the container. |
 | `SONORA_INGEST_POLL_INTERVAL_SECONDS` | `30` | How often the watcher scans the library. |
@@ -172,6 +176,8 @@ Sonora is configured with **environment variables only**.
 | `SONORA_TRANSCODE_CACHE_PATH` | `/cache` | Where transcoded files are cached. |
 | `SONORA_TRANSCODE_WORKERS` | `2` | Maximum concurrent `ffmpeg` transcodes. |
 | `SONORA_LYRICS_LRCLIB_FALLBACK` | `true` | Query LRCLIB when no local `.lrc` exists. Set `false` to stay fully offline. |
+| `SONORA_ARTIST_IMAGES` | `true` | Look up artist photos on Deezer in the background. Set `false` to keep photo lookups disabled. |
+| `SONORA_EXTERNAL_INFO` | `true` | Use Deezer for similar artists, similar songs, top songs and album art. Set `false` to keep these endpoints local-only with no network lookups. |
 
 `SONORA_LIBRARY_HOST_PATH` and `SONORA_CACHE_HOST_PATH` control the bind mounts of the bundled compose file. See [`deploy/.env.example`](deploy/.env.example).
 
@@ -196,16 +202,16 @@ flowchart LR
     Library --> Streaming
     Streaming <--> Cache
     Subsonic --> Streaming
-    Subsonic <-- "token auth · XML / JSON" --> Clients
+    Subsonic <-- "token or password auth · XML / JSON" --> Clients
 ```
 
 ### Ingestion
 
-A polling watcher scans the library every 30 seconds by default and ingests any file that is not yet in the database: metadata with `ffprobe`, a Chromaprint fingerprint with `fpcalc`, ReplayGain with `ffmpeg loudnorm`, cover art, and an artist photo for newly created artists.
+A polling watcher scans the library every 30 seconds by default and ingests any file that is not yet in the database: metadata with `ffprobe`, a Chromaprint fingerprint with `fpcalc`, ReplayGain with `ffmpeg loudnorm`, cover art, and an artist photo looked up in the background.
 
 Polling is deliberate. `fsnotify` does not reliably see host-side changes through Docker Desktop or OrbStack bind mounts, which is how most people run Sonora.
 
-Artist photos are looked up once, when an artist is first created, and never for composite `album_artist` names. Sonora stores the remote URL rather than downloading the image.
+Artist photos are looked up in the background for every real track artist, including artists that were already in the library before photos existed. Photos stored by older versions are re-checked once and replaced, so a fuzzy match cannot persist. Each artist is queried once: a confirmed miss is recorded so it is not retried, while a failed lookup is retried on a later pass. Composite `album_artist` names are never queried. Sonora stores the remote URL rather than downloading the image, and `getCoverArt` for an artist answers with a `302` redirect to Deezer's CDN.
 
 ### Streaming
 
@@ -228,22 +234,44 @@ Local `.lrc` files next to the audio become OpenSubsonic `structuredLyrics` with
 
 ### Authentication
 
-The Subsonic handshake requires the server to verify `MD5(password + salt)`, so a one-way hash alone is not enough. Sonora keeps a **bcrypt** hash for the native API and an **AES-256-GCM** encrypted copy used only for the Subsonic token check.
+The Subsonic handshake requires the server to verify `MD5(password + salt)`, so a one-way hash alone is not enough. Sonora keeps a **bcrypt** hash for the native API and an **AES-256-GCM** encrypted copy used only for the Subsonic credential check.
+
+Every endpoint accepts either the standard token credentials (`t` and `s`) or the legacy password forms: `p=<plaintext>` and `p=enc:<hex-encoded password>`. Parameters may be sent in the query string or in a `application/x-www-form-urlencoded` POST body, including repeated keys such as `songId`. Errors always use HTTP 200 with a `subsonic-response` envelope whose `status` is `failed` and whose `error.code` follows the Subsonic codes.
 
 ## API coverage
 
-Browsing is ID3-based. The legacy folder endpoints (`getIndexes`, `getMusicDirectory`) are not implemented, since modern clients use the ID3 ones.
+Browsing is ID3-based, with the legacy folder endpoints (`getIndexes`, `getMusicDirectory`) backed by the same library: the single music folder lists artists, an artist lists its albums and an album lists its songs.
 
 | Area | Endpoints |
 |---|---|
 | **System** | `ping` · `getLicense` · `getOpenSubsonicExtensions` · `getMusicFolders` |
-| **Browsing** | `getArtists` · `getArtist` · `getAlbum` · `getAlbumList2` · `getSong` · `getGenres` |
-| **Search** | `search3` |
-| **Media** | `stream` · `getCoverArt` |
+| **Browsing** | `getArtists` · `getArtist` · `getAlbum` · `getAlbumList` · `getAlbumList2` · `getSong` · `getGenres` · `getIndexes` · `getMusicDirectory` |
+| **Lists** | `getRandomSongs` · `getSongsByGenre` · `getNowPlaying` |
+| **Search** | `search` · `search2` · `search3` |
+| **Media** | `stream` · `download` · `getCoverArt` |
 | **Playlists** | `getPlaylists` · `getPlaylist` · `createPlaylist` · `updatePlaylist` · `deletePlaylist` |
-| **Favorites** | `star` · `unstar` · `getStarred2` |
+| **Favorites** | `star` · `unstar` · `getStarred` · `getStarred2` |
+| **Ratings** | `setRating` |
+| **Internet radio** | `getInternetRadioStations` · `createInternetRadioStation` · `updateInternetRadioStation` · `deleteInternetRadioStation` |
+| **Shares** | `getShares` · `createShare` · `updateShare` · `deleteShare` · public `/share/{id}` pages |
+| **Chat** | `getChatMessages` · `addChatMessage` |
 | **Lyrics** | `getLyricsBySongId` · `getLyrics` |
-| **Other** | `scrobble` · `getUser` |
+| **External metadata** | `getArtistInfo` · `getArtistInfo2` · `getAlbumInfo` · `getAlbumInfo2` · `getSimilarSongs` · `getSimilarSongs2` · `getTopSongs` |
+| **Library scan** | `getScanStatus` · `startScan` |
+| **Users** | `getUsers` · `getUser` · `createUser` · `updateUser` · `deleteUser` · `changePassword` · `getAvatar` |
+| **Bookmarks** | `getBookmarks` · `createBookmark` · `deleteBookmark` |
+| **Play queue** | `getPlayQueue` · `savePlayQueue` · `getPlayQueueByIndex` · `savePlayQueueByIndex` |
+| **Other** | `scrobble` |
+
+### Deliberately unsupported
+
+These endpoints return a normal Subsonic error envelope (code 0) with a one-line reason instead of a bare HTTP error:
+
+| Endpoints | Why |
+|---|---|
+| `getPodcasts`, `getNewestPodcasts`, `refreshPodcasts`, `createPodcastChannel`, `deletePodcastChannel`, `deletePodcastEpisode`, `downloadPodcastEpisode`, `getPodcastEpisode` | Sonora only manages the existing library and never downloads content. |
+| `jukeboxControl` | No server-side audio output. |
+| `getVideos`, `getVideoInfo`, `hls`, `getCaptions` | No video library. |
 
 ## Architecture
 
@@ -251,12 +279,14 @@ Browsing is ID3-based. The legacy folder endpoints (`getIndexes`, `getMusicDirec
 |---|---|
 | `cmd/sonora` | Entry point and the `create-user` subcommand. |
 | `internal/config` | Environment configuration. |
+| `internal/deezer` | Deezer public API client with exact-name matching and response caching. |
 | `internal/ingest` | Watcher, `ffprobe`, fingerprinting, ReplayGain, cover art and artist photos. |
 | `internal/db` | Migrations and `sqlc`-generated queries. |
 | `internal/domain` | Core models. |
 | `internal/streaming` | Range handling, transcoding and the transcode cache. |
 | `internal/lyrics` | `.lrc` parser and LRCLIB client. |
 | `internal/auth` | bcrypt, AES-256-GCM and Subsonic token auth. |
+| `internal/rest` | Shared Subsonic response, error-envelope and parameter helpers. |
 | `internal/subsonic` | OpenSubsonic endpoint handlers. |
 | `deploy` | Dockerfile, compose file and `.env.example`. |
 
@@ -265,7 +295,6 @@ Database access uses [`sqlc`](https://sqlc.dev): hand-written SQL compiled into 
 ## Roadmap
 
 - [ ] **Native JWT API**, the last piece blocking `sonora-cli`.
-- [ ] **`starred` in `search3`** results, as every other browsing endpoint already returns it.
 - [ ] **S3-compatible transcode cache** (R2, MinIO). The configuration keys are reserved; the cache is local disk today.
 
 <details>
@@ -276,9 +305,9 @@ Database access uses [`sqlc`](https://sqlc.dev): hand-written SQL compiled into 
 - Ingestion: metadata, ReplayGain, cover art with iTunes fallback, artist and album dedup, multi-artist credits and Deezer artist photos.
 - Chromaprint duplicate detection.
 - Streaming with Range support, FLAC passthrough and Opus, AAC or MP3 transcoding negotiated through the `format` parameter.
-- bcrypt and AES-256-GCM credentials, Subsonic token auth and `sonora create-user`.
+- bcrypt and AES-256-GCM credentials, Subsonic token and password auth, and `sonora create-user`.
 - Synced lyrics from `.lrc` files and LRCLIB.
-- 25 OpenSubsonic endpoints in XML and JSON, verified against Feishin.
+- 68 OpenSubsonic endpoints in XML and JSON (GET and `formPost`), covering browsing, search, lists, ratings, favorites, playlists, bookmarks, play queue, now playing, user management, internet radio, shares with a public page, chat, scan status and Deezer-backed artist/album info, verified against Feishin. Podcasts, jukebox and video answer a Subsonic error explaining why they are out of scope.
 - Multi-arch images on `ghcr.io`, and CI running vet, lint and the full test suite against PostgreSQL.
 
 </details>
