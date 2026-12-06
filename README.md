@@ -1,66 +1,83 @@
-<div align="center">
+<p align="center">
+  <img src="docs/assets/banner.png" width="100%" alt="Sonora: a self-hosted music server that streams your library to any OpenSubsonic client">
+</p>
 
-<img src="docs/assets/banner.svg" alt="Sonora — your music, your server, your rules" width="100%">
+<p align="center">
+  <strong>A self-hosted music streaming server for your own library, compatible with OpenSubsonic clients.</strong>
+</p>
 
-**A self-hosted music streaming server in Go — lightweight, OpenSubsonic-compatible, and built for people who care about audio fidelity.**
+<p align="center">
+  <em>Early but usable: ingest your library, stream it bit-perfect or transcoded on demand, follow synced lyrics and keep playlists and favorites, from the clients you already use.</em>
+</p>
 
-[![CI](https://github.com/raloonsoc/sonora/actions/workflows/ci.yml/badge.svg)](https://github.com/raloonsoc/sonora/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/raloonsoc/sonora?sort=semver)](https://github.com/raloonsoc/sonora/releases)
-[![Container](https://img.shields.io/badge/ghcr.io-raloonsoc%2Fsonora-2496ED?logo=docker&logoColor=white)](https://github.com/raloonsoc/sonora/pkgs/container/sonora)
-[![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
-[![Go](https://img.shields.io/badge/go-1.26-00ADD8?logo=go&logoColor=white)](go.mod)
+<p align="center">
+  <a href="https://github.com/raloonsoc/sonora/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/raloonsoc/sonora/ci.yml?branch=main&style=flat-square&label=CI&color=18181b"></a>
+  <a href="https://github.com/raloonsoc/sonora/releases"><img alt="Release" src="https://img.shields.io/github/v/release/raloonsoc/sonora?sort=semver&style=flat-square&color=18181b"></a>
+  <a href="https://github.com/raloonsoc/sonora/pkgs/container/sonora"><img alt="Container" src="https://img.shields.io/badge/ghcr.io-amd64%20%7C%20arm64-18181b?style=flat-square&logo=docker&logoColor=white"></a>
+  <a href="go.mod"><img alt="Go 1.26" src="https://img.shields.io/badge/go-1.26-18181b?style=flat-square&logo=go&logoColor=white"></a>
+  <img alt="OpenSubsonic" src="https://img.shields.io/badge/API-Subsonic%20%7C%20OpenSubsonic-a78bfa?style=flat-square">
+  <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-18181b?style=flat-square"></a>
+</p>
 
-```console
-docker pull ghcr.io/raloonsoc/sonora:latest
-```
-
-</div>
+<p align="center">
+  <a href="#features">Features</a> ·
+  <a href="#getting-started">Getting started</a> ·
+  <a href="#configuration">Configuration</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#api-coverage">API coverage</a> ·
+  <a href="#roadmap">Roadmap</a> ·
+  <a href="#development">Development</a>
+</p>
 
 ---
 
-Sonora runs your music library as a streaming service you own. It speaks the
-**OpenSubsonic** protocol, so the mobile and desktop clients that already
-exist — Feishin, Symfonium, DSub, play:Sub — work against it out of the box.
-It ships as a single static Go binary with no JVM and no Node runtime, which
-means a Raspberry Pi or a €4/month VPS is enough to run it comfortably.
+Sonora turns the music library you already own into a streaming service you control. It speaks the **Subsonic** and **OpenSubsonic** API, so existing clients such as [Feishin](https://github.com/jeffvli/feishin), [Symfonium](https://symfonium.app/), [DSub](https://github.com/daneren2005/Subsonic), [play:Sub](https://michaelsapps.dk/playsubapp/), [Amperfy](https://github.com/BLeeEZ/amperfy) and [Loom](https://github.com/raloonsoc/loom) work against it out of the box.
+
+It is written in Go and ships as a single static binary, backed by PostgreSQL. No JVM, no Node runtime: a Raspberry Pi or a small VPS is enough to run it comfortably.
+
+## Features
+
+### Fidelity first
+
+- **Bit-perfect passthrough** for FLAC and original files up to 48 kHz.
+- **On-demand transcoding** only for hi-res sources, to the format the client asks for: Opus 128k by default, AAC 192k in fragmented MP4, or MP3 192k.
+- **Seeking and resuming** through HTTP Range requests on every stream.
+- **ReplayGain analysis** (EBU R128) at ingest time.
+
+### A library that organizes itself
+
+- **Polling watcher** that picks up new files on a configurable interval and behaves the same natively or inside a container.
+- **Metadata** read with `ffprobe` from `.flac`, `.mp3`, `.m4a`, `.aac`, `.opus`, `.ogg` and `.wav`.
+- **Cover art** from embedded pictures, with the iTunes Search API as a fallback.
+- **Artist photos** from Deezer's public search, served as OpenSubsonic `artistImageUrl`.
+- **Album grouping** by `album_artist`, and **multi-artist credits** parsed from `&`, `,`, `feat.`, `ft.` and `featuring`.
+- **Duplicate detection** with Chromaprint fingerprints. It warns but never blocks ingestion.
+
+### Everything a client expects
+
+- **Synced lyrics** from local `.lrc` files, with an optional [LRCLIB] fallback.
+- **Playlists**, **favorites** and **scrobbling**.
+- **XML and JSON** responses, and every endpoint served both bare and with the legacy `.view` suffix.
+- **Subsonic token authentication** on every endpoint, with passwords stored as bcrypt plus an AES-256-GCM encrypted copy.
+
+### Built to be self-hosted
+
+- **Multi-arch images** for `linux/amd64` and `linux/arm64` on `ghcr.io`, with `ffmpeg`, `ffprobe` and `chromaprint` bundled.
+- **Automatic migrations** on startup.
+- **Environment-only configuration**: no config files to mount.
+- **Read-only library**: Sonora never writes to your music. Covers and transcodes go to a separate cache.
 
 > [!NOTE]
-> **Status: early but usable.** Ingestion, streaming, authentication, lyrics,
-> playlists, favorites and a broad OpenSubsonic subset all work end-to-end,
-> verified against a real client (Feishin). Multi-arch Docker images are
-> published to `ghcr.io`. The native JWT API is the main piece still missing —
-> see [Roadmap](#roadmap).
+> Sonora serves a library you already own. There is no scraping, downloading or acquisition tooling, and that is a deliberate scope boundary.
 
-## Table of contents
+## Getting started
 
-- [Why Sonora](#why-sonora)
-- [Quick start](#quick-start)
-  - [Container images](#container-images)
-- [How it works](#how-it-works)
-- [Configuration](#configuration)
-- [OpenSubsonic API coverage](#opensubsonic-api-coverage)
-- [Roadmap](#roadmap)
-- [Development](#development)
-- [Companion CLI](#companion-cli)
-- [License](#license)
+### Requirements
 
-## Why Sonora
+- **Docker** and **Docker Compose**. Everything else ships in the image.
+- A folder with your music.
 
-Most self-hosted music servers either force a heavyweight stack on you or lock
-you into their own client. Sonora takes the opposite position:
-
-| | |
-|---|---|
-| **One static binary** | No JVM, no Node, no sprawling dependency tree. Runs on constrained hardware — Raspberry Pi, small VPS, a Proxmox LXC. |
-| **Bring your own client** | OpenSubsonic-compatible, so the existing client ecosystem works immediately. You are not locked into a first-party app. |
-| **Fidelity first** | Bit-perfect FLAC passthrough by default. Transcoding happens only when the source exceeds what clients reliably handle, and the client picks the target format. |
-| **Terminal-native** | A Bubble Tea TUI client is developed alongside the server for people who live in a terminal. |
-| **Legally clean by design** | Sonora serves a library you already own. There is no scraping, downloading, or acquisition tooling here — and that is a deliberate scope boundary, not an oversight. |
-
-## Quick start
-
-**Requirements:** Docker and Docker Compose. Everything else — `ffmpeg`,
-`ffprobe`, `chromaprint` — is bundled in the image. Nothing to compile.
+### Run with Docker Compose
 
 Create a `docker-compose.yml`:
 
@@ -101,7 +118,7 @@ volumes:
   cache:
 ```
 
-Then bring it up and create your first user:
+Start it and create your first user:
 
 ```bash
 export SONORA_JWT_SECRET=$(openssl rand -base64 32)
@@ -111,303 +128,202 @@ docker compose exec sonora sonora create-user \
   --username admin --password '<password>' --admin
 ```
 
-Sonora listens on **`:4533`**. Point any OpenSubsonic client at
-`http://<host>:4533` with those credentials and your library will appear as
-the watcher ingests it.
-
-The database schema is migrated automatically on startup — no external
-`migrate` CLI needed at runtime.
+Point any OpenSubsonic client at `http://<host>:4533` with those credentials. Your library appears as the watcher ingests it.
 
 > [!TIP]
-> Mount your library read-only (`:ro`, as above). Sonora never writes to your
-> source files — cover art and transcodes go to the separate cache volume.
+> Mount the library read-only (`:ro`), as above.
 
-### Container images
-
-Published to the GitHub Container Registry, built for **`linux/amd64`** and
-**`linux/arm64`** (so a Raspberry Pi 4/5 works without changes):
-
-```bash
-docker pull ghcr.io/raloonsoc/sonora:latest
-```
+### Image tags
 
 | Tag | Tracks |
 |---|---|
-| `latest` | Newest release. Convenient, but moves under you. |
-| `0.1.0` | An exact release. **Recommended for real deployments.** |
-| `0.1` | Latest patch within the `0.1` minor line. |
-| `0` | Latest release within the `0.x` major line. |
+| `latest` | The newest release. Convenient, but it moves under you. |
+| `0.2.0` | An exact release. **Recommended for real deployments.** |
+| `0.2` | The latest patch in the `0.2` line. |
+| `0` | The latest release in the `0.x` line. |
 
 > [!WARNING]
-> While Sonora is pre-1.0, `0.x` and `0.1` can still bring breaking changes
-> between minor versions. Pin an exact tag if you care about stability.
+> Until 1.0, minor versions can bring breaking changes. Pin an exact tag if you care about stability.
 
-### Building from source instead
+### Build from source
 
-If you'd rather build the image yourself, the repo ships a compose file that
-does exactly that:
+The repository ships a compose file that builds the image locally:
 
 ```bash
 git clone https://github.com/raloonsoc/sonora.git
 cd sonora/deploy
-cp .env.example .env   # set SONORA_JWT_SECRET, point SONORA_LIBRARY_HOST_PATH at your music
+cp .env.example .env   # set SONORA_JWT_SECRET and SONORA_LIBRARY_HOST_PATH
 docker compose up -d --build
 ```
 
+## Configuration
+
+Sonora is configured with **environment variables only**.
+
+| Variable | Default | Description |
+|---|---|---|
+| `SONORA_DATABASE_URL` | *required* | PostgreSQL connection string. |
+| `SONORA_JWT_SECRET` | *required* | Secret for signing native API tokens. Generate with `openssl rand -base64 32`. |
+| `SONORA_HTTP_ADDR` | `:4533` | Listen address. |
+| `SONORA_LOG_LEVEL` | `info` | Log verbosity. |
+| `SONORA_LIBRARY_PATH` | `/music` | Library root inside the container. |
+| `SONORA_INGEST_POLL_INTERVAL_SECONDS` | `30` | How often the watcher scans the library. |
+| `SONORA_COVER_ART_DIR` | `/cache/covers` | Where extracted cover art is stored. |
+| `SONORA_TRANSCODE_CACHE_PATH` | `/cache` | Where transcoded files are cached. |
+| `SONORA_TRANSCODE_WORKERS` | `2` | Maximum concurrent `ffmpeg` transcodes. |
+| `SONORA_LYRICS_LRCLIB_FALLBACK` | `true` | Query LRCLIB when no local `.lrc` exists. Set `false` to stay fully offline. |
+
+`SONORA_LIBRARY_HOST_PATH` and `SONORA_CACHE_HOST_PATH` control the bind mounts of the bundled compose file. See [`deploy/.env.example`](deploy/.env.example).
+
 ## How it works
+
+```mermaid
+flowchart LR
+    Library[("Music library<br/>read-only")]
+    Ingest["ingest<br/>watcher · ffprobe · fpcalc<br/>loudnorm · cover art"]
+    External["iTunes · Deezer<br/>LRCLIB"]
+    DB[("PostgreSQL")]
+    Cache[("Cache<br/>covers · transcodes")]
+    Subsonic["subsonic<br/>OpenSubsonic API"]
+    Streaming["streaming<br/>passthrough · transcode"]
+    Clients["OpenSubsonic<br/>clients"]
+
+    Library --> Ingest
+    External -.-> Ingest
+    Ingest --> DB
+    Ingest --> Cache
+    DB --> Subsonic
+    Library --> Streaming
+    Streaming <--> Cache
+    Subsonic --> Streaming
+    Subsonic <-- "token auth · XML / JSON" --> Clients
+```
 
 ### Ingestion
 
-A polling watcher scans the library on a configurable interval (default 30s)
-and ingests anything not yet in the database.
+A polling watcher scans the library every 30 seconds by default and ingests any file that is not yet in the database: metadata with `ffprobe`, a Chromaprint fingerprint with `fpcalc`, ReplayGain with `ffmpeg loudnorm`, cover art, and an artist photo for newly created artists.
 
-```
-library file (.flac .mp3 .m4a .aac .opus .ogg .wav)
-   │
-   ├─ ffprobe ............... metadata (case-insensitive tag lookup)
-   ├─ fpcalc ................ Chromaprint fingerprint → duplicate detection
-   ├─ ffmpeg loudnorm ....... ReplayGain analysis (EBU R128)
-   ├─ cover art ............. embedded picture, iTunes Search API fallback
-   ├─ artist photo .......... new artists only, via Deezer's public search
-   └─ artist/album dedup .... then INSERT → PostgreSQL
-```
+Polling is deliberate. `fsnotify` does not reliably see host-side changes through Docker Desktop or OrbStack bind mounts, which is how most people run Sonora.
 
-Polling rather than `fsnotify` is a deliberate choice: `fsnotify` does not
-reliably observe host-side changes through a Docker Desktop/OrbStack bind
-mount, which is exactly how most people will run this. Polling behaves
-identically whether Sonora runs natively or containerized.
-
-Duplicate detection is advisory. An exact fingerprint match — the same song
-re-encoded at a different bitrate or format — logs a warning but does **not**
-block ingestion, since a false positive would otherwise silently swallow a
-legitimate track.
-
-Albums are grouped by the `album_artist` tag (falling back to `artist`) so a
-featured-artist track doesn't fork off a duplicate album. Multi-artist credits
-are parsed on ingest (`&`, `,`, `feat.`, `ft.`, `featuring`) into a full
-ordered artist list, while a single primary artist is retained per track.
-
-Artist photos come from Deezer's public artist search (no API key
-required) — iTunes Search, already used for album art, has no equivalent
-for artists. The lookup only runs once, when an artist row is first
-created, and never for `album_artist`-only composite names (a featured
-artist credit, not a real browsable artist). The photo is stored as the
-remote URL, not downloaded locally, matching OpenSubsonic's
-`artistImageUrl` semantics.
+Artist photos are looked up once, when an artist is first created, and never for composite `album_artist` names. Sonora stores the remote URL rather than downloading the image.
 
 ### Streaming
 
 ```
 GET /rest/stream?id=…&format=…
    │
-   ├─ sample rate ≤ 48kHz, or format=raw → FLAC/original passthrough,
-   │                                        bit-perfect
-   └─ sample rate > 48kHz → on-demand transcode
-                             ├─ format=aac → AAC 192k in a fragmented MP4
-                             │   container (not raw ADTS — Safari, macOS/
-                             │   iOS apps, and Amperfy fail to play plain
-                             │   ADTS AAC)
-                             ├─ format=mp3 → MP3 192k, the closest thing
-                             │   to a universal fallback
-                             ├─ no format, or anything else → Opus 128k
-                             │   (default: best fidelity per bit of the
-                             │   three, but the least universally
-                             │   supported)
-                             ├─ cached on local disk, one file per
-                             │   (track, format) pair
-                             ├─ per-path mutex (no duplicate transcode on
-                             │   concurrent requests for the same track),
-                             │   bounded by SONORA_TRANSCODE_WORKERS
-                             │   concurrent ffmpeg processes
-                             └─ swept after 30 days
+   ├─ ≤ 48 kHz, or format=raw ──▶ original file, bit-perfect
+   │
+   └─ > 48 kHz ──▶ on-demand transcode
+                   ├─ format=aac ──▶ AAC 192k, fragmented MP4
+                   ├─ format=mp3 ──▶ MP3 192k
+                   └─ otherwise ───▶ Opus 128k
 ```
 
-`format` follows the OpenSubsonic `stream` parameter: clients that can't
-decode Opus (Amperfy is the concrete case this was built for) ask for
-`aac` or `mp3` instead, rather than being force-fed a format they can't
-play.
-
-All streaming goes through `http.ServeContent`, so HTTP Range requests —
-seeking, resuming — are handled correctly.
+AAC is wrapped in fragmented MP4 instead of raw ADTS because Safari, macOS and iOS apps, and Amperfy cannot play plain ADTS. Each `(track, format)` pair is cached on disk and swept after 30 days. A per-path lock prevents duplicate transcodes, and `SONORA_TRANSCODE_WORKERS` bounds the number of `ffmpeg` processes. Every response goes through `http.ServeContent`, so Range requests work for seeking and resuming.
 
 ### Lyrics
 
-Local `.lrc` files sitting next to the audio are parsed into OpenSubsonic
-`structuredLyrics` with millisecond timestamps. When no local file exists,
-Sonora falls back to the [LRCLIB] API (exact match first, then fuzzy search).
-The fallback can be disabled to keep lookups fully offline.
+Local `.lrc` files next to the audio become OpenSubsonic `structuredLyrics` with millisecond timestamps. Without one, Sonora asks [LRCLIB], first for an exact match and then with a fuzzy search.
 
 ### Authentication
 
-OpenSubsonic's contract requires the server to verify `MD5(password + salt)`,
-which means it cannot store only a one-way hash. Sonora therefore keeps two
-representations: a **bcrypt** hash for the future native API, and a
-**reversible AES-256-GCM** encrypted copy used solely to satisfy the Subsonic
-token handshake. Every OpenSubsonic endpoint is gated by that token auth.
+The Subsonic handshake requires the server to verify `MD5(password + salt)`, so a one-way hash alone is not enough. Sonora keeps a **bcrypt** hash for the native API and an **AES-256-GCM** encrypted copy used only for the Subsonic token check.
 
-## Configuration
+## API coverage
 
-Configuration is **environment variables only** — no config files, nothing
-hardcoded — so third-party Docker/Compose deployments stay simple.
-
-### Required
-
-| Variable | Description |
-|---|---|
-| `SONORA_DATABASE_URL` | PostgreSQL connection string. |
-| `SONORA_JWT_SECRET` | Secret for signing native API JWTs. Generate with `openssl rand -base64 32`. |
-
-### Optional
-
-| Variable | Default | Description |
-|---|---|---|
-| `SONORA_HTTP_ADDR` | `:4533` | Listen address. |
-| `SONORA_LOG_LEVEL` | `info` | Log verbosity. |
-| `SONORA_LIBRARY_PATH` | `/music` | Library root inside the container; the watcher scans it directly. |
-| `SONORA_INGEST_POLL_INTERVAL_SECONDS` | `30` | Watcher polling interval. |
-| `SONORA_COVER_ART_DIR` | `/cache/covers` | Extracted cover art storage. |
-| `SONORA_TRANSCODE_CACHE_PATH` | `/cache` | Transcode cache directory. |
-| `SONORA_TRANSCODE_WORKERS` | `2` | Concurrent `ffmpeg` transcode workers. |
-| `SONORA_LYRICS_LRCLIB_FALLBACK` | `true` | Query LRCLIB when no local `.lrc` exists. Set `false` to stay fully offline. |
-
-Compose-level paths (`SONORA_LIBRARY_HOST_PATH`, `SONORA_CACHE_HOST_PATH`)
-control what gets bind-mounted from the host. See
-[`deploy/.env.example`](deploy/.env.example).
-
-## OpenSubsonic API coverage
-
-Responses support both XML (protocol default) and JSON (`f=json`). Every
-endpoint is registered both bare and with the legacy `.view` suffix that
-older clients still send.
+Browsing is ID3-based. The legacy folder endpoints (`getIndexes`, `getMusicDirectory`) are not implemented, since modern clients use the ID3 ones.
 
 | Area | Endpoints |
 |---|---|
 | **System** | `ping` · `getLicense` · `getOpenSubsonicExtensions` · `getMusicFolders` |
-| **Browsing** | `getArtists` · `getArtist` (both with artist photos) · `getAlbum` · `getAlbumList2` · `getSong` · `getGenres` |
+| **Browsing** | `getArtists` · `getArtist` · `getAlbum` · `getAlbumList2` · `getSong` · `getGenres` |
 | **Search** | `search3` |
 | **Media** | `stream` · `getCoverArt` |
 | **Playlists** | `getPlaylists` · `getPlaylist` · `createPlaylist` · `updatePlaylist` · `deletePlaylist` |
 | **Favorites** | `star` · `unstar` · `getStarred2` |
-| **Lyrics** | `getLyricsBySongId` (synced) · `getLyrics` (legacy) |
+| **Lyrics** | `getLyricsBySongId` · `getLyrics` |
 | **Other** | `scrobble` · `getUser` |
 
-Browsing is **ID3-based** (`getArtists`/`getAlbum`). The legacy folder-based
-endpoints (`getIndexes`, `getMusicDirectory`) are not implemented — modern
-clients use the ID3 endpoints.
+## Architecture
+
+| Package | Responsibility |
+|---|---|
+| `cmd/sonora` | Entry point and the `create-user` subcommand. |
+| `internal/config` | Environment configuration. |
+| `internal/ingest` | Watcher, `ffprobe`, fingerprinting, ReplayGain, cover art and artist photos. |
+| `internal/db` | Migrations and `sqlc`-generated queries. |
+| `internal/domain` | Core models. |
+| `internal/streaming` | Range handling, transcoding and the transcode cache. |
+| `internal/lyrics` | `.lrc` parser and LRCLIB client. |
+| `internal/auth` | bcrypt, AES-256-GCM and Subsonic token auth. |
+| `internal/subsonic` | OpenSubsonic endpoint handlers. |
+| `deploy` | Dockerfile, compose file and `.env.example`. |
+
+Database access uses [`sqlc`](https://sqlc.dev): hand-written SQL compiled into type-safe Go, with no ORM.
 
 ## Roadmap
 
-- [ ] **JWT auth for the native API** — the last piece blocking `sonora-cli`.
-      Subsonic token auth is unrelated and already done.
-- [ ] Propagate `starred` to `search3` (already present everywhere else:
-      `getSong`, `getAlbum`, `getAlbumList2`, `getArtist`, `getArtists`,
-      `getStarred2`).
-- [ ] Offload the transcode cache to S3-compatible storage (R2 / MinIO).
-      Configuration keys are reserved but the backend is not implemented —
-      the cache is local-disk only today.
+- [ ] **Native JWT API**, the last piece blocking `sonora-cli`.
+- [ ] **`starred` in `search3`** results, as every other browsing endpoint already returns it.
+- [ ] **S3-compatible transcode cache** (R2, MinIO). The configuration keys are reserved; the cache is local disk today.
 
 <details>
 <summary><strong>Already shipped</strong></summary>
 
-- PostgreSQL schema with `golang-migrate` migrations and `sqlc`-generated
-  type-safe queries; automatic migration on startup.
-- Polling library watcher, container-safe.
-- Full ingestion pipeline: metadata, ReplayGain (EBU R128), cover art with
-  iTunes fallback, artist/album dedup, multi-artist parsing, artist photos
-  via Deezer.
-- Chromaprint fingerprinting for duplicate detection.
-- Streaming with Range support, FLAC passthrough, on-demand transcode
-  (Opus/AAC/MP3, negotiated via the OpenSubsonic `format` param) with
-  bounded concurrency, per-path locking, and a 30-day cache sweep.
-- bcrypt + AES-256-GCM credential storage, Subsonic token auth, and
-  `sonora create-user` provisioning.
-- Synced lyrics: `.lrc` parser plus LRCLIB fallback.
-- 25 OpenSubsonic endpoints, XML and JSON, verified against Feishin.
-- Multi-arch Docker images (amd64/arm64) published to `ghcr.io`, with CI
-  running vet, lint, and the full test suite against a real PostgreSQL.
+- PostgreSQL schema with `golang-migrate` migrations, `sqlc` queries and automatic migration on startup.
+- Container-safe polling watcher.
+- Ingestion: metadata, ReplayGain, cover art with iTunes fallback, artist and album dedup, multi-artist credits and Deezer artist photos.
+- Chromaprint duplicate detection.
+- Streaming with Range support, FLAC passthrough and Opus, AAC or MP3 transcoding negotiated through the `format` parameter.
+- bcrypt and AES-256-GCM credentials, Subsonic token auth and `sonora create-user`.
+- Synced lyrics from `.lrc` files and LRCLIB.
+- 25 OpenSubsonic endpoints in XML and JSON, verified against Feishin.
+- Multi-arch images on `ghcr.io`, and CI running vet, lint and the full test suite against PostgreSQL.
 
 </details>
 
 ## Development
 
-**Requirements:** Go 1.26+, PostgreSQL, `ffmpeg`/`ffprobe`, `chromaprint`
-(`fpcalc`).
+### Requirements
+
+- **Go 1.26** or newer.
+- **PostgreSQL**.
+- `ffmpeg`, `ffprobe` and `chromaprint` (`fpcalc`) on your `PATH`.
+- The [`migrate`](https://github.com/golang-migrate/migrate) CLI, built with the `postgres` tag:
+
+  ```bash
+  go install -tags 'postgres' github.com/golang-migrate/migrate/v4/cmd/migrate@v4.19.1
+  ```
+
+  Without the tag it compiles fine and then fails at runtime with `unknown driver postgres`.
+
+### Build and test
 
 ```bash
 go build ./...
 go vet ./...
-```
 
-### Tests
-
-Tests need a real PostgreSQL database with migrations already applied:
-
-```bash
 export SONORA_TEST_DATABASE_URL="postgres://user:pass@localhost:5432/sonora_test?sslmode=disable"
 migrate -database "$SONORA_TEST_DATABASE_URL" -path internal/db/migrations up
-
 go test -race -cover -p 1 ./...
 ```
 
 > [!IMPORTANT]
-> `-p 1` is required, not cosmetic. Several test packages `TRUNCATE` shared
-> tables in the same database, and Go runs packages in parallel by default —
-> without it you get flaky foreign-key failures unrelated to your changes. CI
-> uses the same flag.
+> `-p 1` is required. Several test packages `TRUNCATE` shared tables in the same database, and running packages in parallel causes unrelated foreign-key failures. CI uses the same flag.
 
-The `migrate` CLI must be built with the `postgres` build tag, or it will
-compile fine and then fail at runtime with `unknown driver postgres`:
+## Related projects
 
-```bash
-go install -tags 'postgres' github.com/golang-migrate/migrate/v4/cmd/migrate@v4.19.1
-```
-
-### Layout
-
-```
-cmd/sonora/            entrypoint + create-user subcommand
-internal/config/       environment configuration
-internal/ingest/       watcher, ffprobe, fingerprint, replaygain, cover art
-internal/db/           migrations + sqlc-generated queries
-internal/domain/       core models
-internal/streaming/    Range handler, transcode, cache
-internal/lyrics/       .lrc parser, LRCLIB client
-internal/auth/         bcrypt, AES-256-GCM, Subsonic token auth
-internal/subsonic/     OpenSubsonic endpoint handlers
-deploy/                Dockerfile, compose, .env.example
-```
-
-Database access uses [`sqlc`](https://sqlc.dev) — hand-written SQL compiled
-into type-safe Go — rather than an ORM, matching the lightweight design goal.
-
-## Companion CLI
-
-A terminal client lives in a separate repository: **`sonora-cli`** (Go +
-[Bubble Tea]). It targets any OpenSubsonic server, not just Sonora.
-
-- Playback delegated to `mpv` as a subprocess, driven over its IPC socket.
-- Cover art rendered in-terminal via [rasterm] on terminals with a graphics
-  protocol (Kitty, iTerm2, Sixel), with ASCII art as a fallback.
-- Synced lyrics panel that highlights the current line from `mpv`'s reported
-  playback position.
-
-Prior art worth a look: [`stmp`](https://github.com/wildeyedskies/stmp).
-
-## Prior art and references
-
-- [Navidrome](https://github.com/navidrome/navidrome) — Go, a real-world
-  Subsonic implementation used as a reference.
-- [OpenSubsonic specification](https://opensubsonic.netlify.app/)
-- [LRCLIB] — open API for synced lyrics.
+- [**Loom**](https://github.com/raloonsoc/loom): a native desktop player for Subsonic and OpenSubsonic servers, written in Rust with GPUI.
+- **`sonora-cli`**: a terminal client built with [Bubble Tea], with `mpv` playback, in-terminal cover art through [rasterm] and a synced lyrics panel.
+- [Navidrome](https://github.com/navidrome/navidrome): the reference Subsonic implementation in Go.
+- [OpenSubsonic specification](https://opensubsonic.netlify.app/).
 
 ## License
 
 Sonora is licensed under the [GNU Affero General Public License v3.0](LICENSE).
 
-The AGPL was chosen deliberately. If you run a modified version of Sonora as a
-network service, you must make your modifications available to its users. This
-keeps the project open when it is *deployed*, not merely when it is
-distributed.
+The AGPL is a deliberate choice: if you run a modified Sonora as a network service, you must share your changes with its users. The project stays open when it is deployed, not only when it is distributed.
 
 [LRCLIB]: https://lrclib.net/
 [Bubble Tea]: https://github.com/charmbracelet/bubbletea
