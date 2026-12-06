@@ -1,18 +1,28 @@
 package streaming
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 )
 
-// TranscodeFormat describes one target format Sonora can transcode to:
-// the ffmpeg args needed to produce it, the file extension for the cache
-// path, and the MIME type to report to the client.
+// TranscodeFormat is the complete encoding policy for one target format:
+// the ffmpeg encoder settings, the cache file extension, and the MIME type
+// reported to the client. Everything that affects the produced bytes lives
+// here so the cache key can be derived from it.
 type TranscodeFormat struct {
-	Extension   string
-	ContentType string
-	ffmpegArgs  []string
+	Codec         string
+	Bitrate       string
+	SampleRate    int
+	Container     string // -f is explicit because ffmpeg writes to "<dest>.tmp" and can't infer the container from the extension.
+	ContainerArgs []string
+	Extension     string
+	ContentType   string
 }
 
 // Opus is the default: at equal bitrate it's the most transparent of the
@@ -20,36 +30,38 @@ type TranscodeFormat struct {
 // (via the OpenSubsonic "format" query param) gets the best fidelity
 // Sonora can offer without falling back to lossless.
 var formatOpus = TranscodeFormat{
+	Codec:       "libopus",
+	Bitrate:     "128k",
+	SampleRate:  48000,
+	Container:   "ogg",
 	Extension:   "opus",
 	ContentType: "audio/opus",
-	ffmpegArgs:  []string{"-vn", "-c:a", "libopus", "-b:a", "128k", "-f", "ogg"},
 }
 
-// AAC needs a fragmented MP4 container (-f ipod -movflags
-// frag_keyframe+empty_moov), not raw ADTS. Plain "-c:a aac" streams ADTS,
-// which Safari, macOS/iOS apps, and Amperfy fail to play at all — this is
-// a documented, reproducible bug in that combination (see
-// navidrome/navidrome#2194), not a Sonora-specific workaround. 192k
-// because AAC needs a higher bitrate than Opus to reach comparable
-// transparency; matching Opus's 128k here would be a real fidelity loss,
-// not just a compatibility trade-off.
+// AAC needs a fragmented MP4 container, not raw ADTS. Plain "-c:a aac"
+// streams ADTS, which Safari, macOS/iOS apps, and Amperfy fail to play at
+// all (navidrome/navidrome#2194). 192k because AAC needs a higher bitrate
+// than Opus to reach comparable transparency.
 var formatAAC = TranscodeFormat{
-	Extension:   "m4a",
-	ContentType: "audio/mp4",
-	ffmpegArgs:  []string{"-vn", "-c:a", "aac", "-b:a", "192k", "-f", "ipod", "-movflags", "frag_keyframe+empty_moov"},
+	Codec:         "aac",
+	Bitrate:       "192k",
+	SampleRate:    48000,
+	Container:     "ipod",
+	ContainerArgs: []string{"-movflags", "frag_keyframe+empty_moov"},
+	Extension:     "m4a",
+	ContentType:   "audio/mp4",
 }
 
 // MP3 is the lowest-fidelity of the three at a comparable bitrate, but is
 // the closest thing to a universally-supported fallback across Subsonic
 // clients — offered only when a client explicitly asks for it.
 var formatMP3 = TranscodeFormat{
+	Codec:       "libmp3lame",
+	Bitrate:     "192k",
+	SampleRate:  48000,
+	Container:   "mp3",
 	Extension:   "mp3",
 	ContentType: "audio/mpeg",
-	// -f mp3 is required for the same reason Opus needs -f ogg: the
-	// destination is written to "<dest>.tmp" for atomic rename (see
-	// Transcode), so ffmpeg can't infer the container from a ".mp3"
-	// extension that isn't actually there at write time.
-	ffmpegArgs: []string{"-vn", "-c:a", "libmp3lame", "-b:a", "192k", "-f", "mp3"},
 }
 
 var transcodeFormats = map[string]TranscodeFormat{
@@ -62,23 +74,51 @@ var transcodeFormats = map[string]TranscodeFormat{
 // TranscodeFormat, defaulting to Opus when requested is empty or not one
 // Sonora knows how to produce.
 func ResolveFormat(requested string) TranscodeFormat {
-	if f, ok := transcodeFormats[requested]; ok {
+	if f, ok := transcodeFormats[strings.ToLower(strings.TrimSpace(requested))]; ok {
 		return f
 	}
 	return formatOpus
 }
 
+func (f TranscodeFormat) profile() string {
+	return strings.Join([]string{
+		f.Codec,
+		f.Bitrate,
+		strconv.Itoa(f.SampleRate),
+		f.Container,
+		strings.Join(f.ContainerArgs, " "),
+	}, "|")
+}
+
+// cacheKey is a short digest of the encoding profile. Cache files are keyed
+// by it so changing any encoder setting invalidates previously produced
+// output instead of serving stale audio.
+func (f TranscodeFormat) cacheKey() string {
+	sum := sha256.Sum256([]byte(f.profile()))
+	return hex.EncodeToString(sum[:4])
+}
+
+func (f TranscodeFormat) ffmpegArgs() []string {
+	args := []string{
+		"-vn",
+		"-c:a", f.Codec,
+		"-b:a", f.Bitrate,
+		"-ar", strconv.Itoa(f.SampleRate),
+		"-f", f.Container,
+	}
+	return append(args, f.ContainerArgs...)
+}
+
 // Transcode converts sourcePath to the given format at destPath. The
 // output is written to a temp file and renamed into place only on
-// success, so a crash mid-transcode or a source ffmpeg can't decode never
-// leaves a corrupt or partial file at destPath for CacheExists to
-// mistake for a valid cache entry.
-func Transcode(sourcePath, destPath string, format TranscodeFormat) error {
+// success, so a cancelled or failed ffmpeg run never leaves a partial file
+// where CacheExists would mistake it for a valid cache entry.
+func Transcode(ctx context.Context, sourcePath, destPath string, format TranscodeFormat) error {
 	tmpPath := destPath + ".tmp"
-	args := append([]string{"-y", "-i", sourcePath}, format.ffmpegArgs...)
+	args := append([]string{"-y", "-i", sourcePath}, format.ffmpegArgs()...)
 	args = append(args, tmpPath)
 
-	cmd := exec.Command("ffmpeg", args...)
+	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
 	if err := cmd.Run(); err != nil {
 		_ = os.Remove(tmpPath)
 		return fmt.Errorf("streaming: transcoding to %s: %w", format.Extension, err)
