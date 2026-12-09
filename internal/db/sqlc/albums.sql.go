@@ -96,6 +96,33 @@ func (q *Queries) GetAlbumByTitleAndArtist(ctx context.Context, arg GetAlbumByTi
 	return i, err
 }
 
+const getAlbumByTitleInDirectory = `-- name: GetAlbumByTitleInDirectory :one
+SELECT albums.id, albums.title, albums.artist_id, albums.release_year, albums.cover_art_path, albums.created_at FROM albums
+JOIN tracks ON tracks.album_id = albums.id
+WHERE albums.title = $1
+  AND regexp_replace(tracks.path, '/[^/]*$', '') = $2::text
+LIMIT 1
+`
+
+type GetAlbumByTitleInDirectoryParams struct {
+	Title string `json:"title"`
+	Dir   string `json:"dir"`
+}
+
+func (q *Queries) GetAlbumByTitleInDirectory(ctx context.Context, arg GetAlbumByTitleInDirectoryParams) (Album, error) {
+	row := q.db.QueryRow(ctx, getAlbumByTitleInDirectory, arg.Title, arg.Dir)
+	var i Album
+	err := row.Scan(
+		&i.ID,
+		&i.Title,
+		&i.ArtistID,
+		&i.ReleaseYear,
+		&i.CoverArtPath,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getAlbumWithStats = `-- name: GetAlbumWithStats :one
 SELECT
     albums.id, albums.title, albums.artist_id, albums.release_year, albums.cover_art_path, albums.created_at,
@@ -912,6 +939,24 @@ func (q *Queries) SearchAlbums(ctx context.Context, arg SearchAlbumsParams) ([]A
 		return nil, err
 	}
 	return items, nil
+}
+
+const setAlbumArtistToMostFrequent = `-- name: SetAlbumArtistToMostFrequent :exec
+UPDATE albums
+SET artist_id = (
+    SELECT tracks.artist_id FROM tracks
+    WHERE tracks.album_id = albums.id
+    GROUP BY tracks.artist_id
+    ORDER BY COUNT(*) DESC, MIN(tracks.disc_number * 10000 + tracks.track_number)
+    LIMIT 1
+)
+WHERE albums.id = $1
+  AND EXISTS (SELECT 1 FROM tracks WHERE tracks.album_id = albums.id)
+`
+
+func (q *Queries) SetAlbumArtistToMostFrequent(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, setAlbumArtistToMostFrequent, id)
+	return err
 }
 
 const updateAlbumCoverArt = `-- name: UpdateAlbumCoverArt :exec

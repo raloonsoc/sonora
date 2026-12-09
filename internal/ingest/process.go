@@ -42,7 +42,8 @@ func ProcessFile(ctx context.Context, path string, queries *sqlc.Queries, coverA
 		trackArtists = append(trackArtists, trackArtist)
 	}
 
-	albumArtistName := output.Format.Tags["album_artist"]
+	albumArtistTag := output.Format.Tags["album_artist"]
+	albumArtistName := albumArtistTag
 	if albumArtistName == "" {
 		albumArtistName = artistName
 	}
@@ -72,6 +73,15 @@ func ProcessFile(ctx context.Context, path string, queries *sqlc.Queries, coverA
 		Title:    albumTitle,
 		ArtistID: albumArtist.ID,
 	})
+	// Without an album_artist tag, a track with a different artist (e.g. a
+	// feat.) would fork a second album with the same title. Sibling files in
+	// the same directory with the same album title are treated as one album.
+	if err != nil && albumArtistTag == "" {
+		album, err = queries.GetAlbumByTitleInDirectory(ctx, sqlc.GetAlbumByTitleInDirectoryParams{
+			Title: albumTitle,
+			Dir:   filepath.Dir(path),
+		})
+	}
 	if err != nil {
 		album, err = queries.CreateAlbum(ctx, sqlc.CreateAlbumParams{
 			Title:        albumTitle,
@@ -172,6 +182,12 @@ func ProcessFile(ctx context.Context, path string, queries *sqlc.Queries, coverA
 			Position: int32(i),
 		}); err != nil {
 			return fmt.Errorf("ingest: linking artist %q to track %s: %w", a.Name, path, err)
+		}
+	}
+
+	if album.ArtistID != albumArtist.ID {
+		if err := queries.SetAlbumArtistToMostFrequent(ctx, album.ID); err != nil {
+			return fmt.Errorf("ingest: updating artist of album %q: %w", albumTitle, err)
 		}
 	}
 

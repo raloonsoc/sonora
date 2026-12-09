@@ -3,6 +3,7 @@ package ingest
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -155,5 +156,95 @@ func TestProcessFile_MissingArtistTag(t *testing.T) {
 	err := ProcessFile(ctx, "testdata/no_artist.flac", queries, coverDir)
 	if err == nil {
 		t.Fatal("expected an error for a file missing the artist tag, got nil")
+	}
+}
+
+func writeTaggedFLAC(t *testing.T, path string, tags map[string]string) {
+	t.Helper()
+
+	args := []string{"-v", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "1"}
+	for k, v := range tags {
+		args = append(args, "-metadata", k+"="+v)
+	}
+	args = append(args, path)
+
+	if out, err := exec.Command("ffmpeg", args...).CombinedOutput(); err != nil {
+		t.Fatalf("generating %s: %v\n%s", path, err, out)
+	}
+}
+
+func TestProcessFile_GroupsSameDirectoryAlbumWithoutAlbumArtistTag(t *testing.T) {
+	queries := testQueries(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	files := []struct {
+		name, artist, track string
+	}{
+		{"02.flac", "Main Artist feat. Guest", "2"},
+		{"01.flac", "Main Artist", "1"},
+		{"03.flac", "Main Artist", "3"},
+	}
+	for _, f := range files {
+		path := filepath.Join(dir, f.name)
+		writeTaggedFLAC(t, path, map[string]string{
+			"title":  "Song " + f.track,
+			"artist": f.artist,
+			"album":  "Shared Album",
+			"track":  f.track,
+		})
+		if err := ProcessFile(ctx, path, queries, t.TempDir()); err != nil {
+			t.Fatalf("ProcessFile %s: %v", f.name, err)
+		}
+	}
+
+	mainArtist, err := queries.GetArtistByName(ctx, "Main Artist")
+	if err != nil {
+		t.Fatalf("GetArtistByName: %v", err)
+	}
+	album, err := queries.GetAlbumByTitleAndArtist(ctx, sqlc.GetAlbumByTitleAndArtistParams{
+		Title:    "Shared Album",
+		ArtistID: mainArtist.ID,
+	})
+	if err != nil {
+		t.Fatalf("album is not credited to the most frequent artist: %v", err)
+	}
+
+	tracks, err := queries.ListTracksByAlbum(ctx, album.ID)
+	if err != nil {
+		t.Fatalf("ListTracksByAlbum: %v", err)
+	}
+	if len(tracks) != len(files) {
+		t.Fatalf("got %d tracks in the album, want %d (album was forked)", len(tracks), len(files))
+	}
+}
+
+func TestProcessFile_KeepsSameTitleAlbumsInDifferentDirectoriesApart(t *testing.T) {
+	queries := testQueries(t)
+	ctx := context.Background()
+
+	for _, artist := range []string{"First Artist", "Second Artist"} {
+		path := filepath.Join(t.TempDir(), "01.flac")
+		writeTaggedFLAC(t, path, map[string]string{
+			"title":  "Song",
+			"artist": artist,
+			"album":  "Greatest Hits",
+		})
+		if err := ProcessFile(ctx, path, queries, t.TempDir()); err != nil {
+			t.Fatalf("ProcessFile %s: %v", artist, err)
+		}
+	}
+
+	for _, name := range []string{"First Artist", "Second Artist"} {
+		artist, err := queries.GetArtistByName(ctx, name)
+		if err != nil {
+			t.Fatalf("GetArtistByName %s: %v", name, err)
+		}
+		if _, err := queries.GetAlbumByTitleAndArtist(ctx, sqlc.GetAlbumByTitleAndArtistParams{
+			Title:    "Greatest Hits",
+			ArtistID: artist.ID,
+		}); err != nil {
+			t.Fatalf("%s lost their own album: %v", name, err)
+		}
 	}
 }

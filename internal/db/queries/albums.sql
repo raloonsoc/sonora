@@ -197,3 +197,22 @@ WHERE EXISTS (
 GROUP BY albums.id
 ORDER BY albums.title
 LIMIT $2 OFFSET $3;
+
+-- name: GetAlbumByTitleInDirectory :one
+SELECT albums.* FROM albums
+JOIN tracks ON tracks.album_id = albums.id
+WHERE albums.title = sqlc.arg(title)
+  AND regexp_replace(tracks.path, '/[^/]*$', '') = sqlc.arg(dir)::text
+LIMIT 1;
+
+-- name: SetAlbumArtistToMostFrequent :exec
+UPDATE albums
+SET artist_id = (
+    SELECT tracks.artist_id FROM tracks
+    WHERE tracks.album_id = albums.id
+    GROUP BY tracks.artist_id
+    ORDER BY COUNT(*) DESC, MIN(tracks.disc_number * 10000 + tracks.track_number)
+    LIMIT 1
+)
+WHERE albums.id = $1
+  AND EXISTS (SELECT 1 FROM tracks WHERE tracks.album_id = albums.id);

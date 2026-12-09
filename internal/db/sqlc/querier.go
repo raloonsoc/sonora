@@ -41,6 +41,7 @@ type Querier interface {
 	GetActiveShare(ctx context.Context, id pgtype.UUID) (Share, error)
 	GetAlbum(ctx context.Context, id pgtype.UUID) (Album, error)
 	GetAlbumByTitleAndArtist(ctx context.Context, arg GetAlbumByTitleAndArtistParams) (Album, error)
+	GetAlbumByTitleInDirectory(ctx context.Context, arg GetAlbumByTitleInDirectoryParams) (Album, error)
 	GetAlbumWithStats(ctx context.Context, id pgtype.UUID) (GetAlbumWithStatsRow, error)
 	GetArtist(ctx context.Context, id pgtype.UUID) (Artist, error)
 	GetArtistByName(ctx context.Context, name string) (Artist, error)
@@ -106,6 +107,7 @@ type Querier interface {
 	SearchArtists(ctx context.Context, arg SearchArtistsParams) ([]Artist, error)
 	SearchTracks(ctx context.Context, arg SearchTracksParams) ([]Track, error)
 	SearchTracksByTitle(ctx context.Context, arg SearchTracksByTitleParams) ([]Track, error)
+	SetAlbumArtistToMostFrequent(ctx context.Context, id pgtype.UUID) error
 	SetArtistDeezerID(ctx context.Context, arg SetArtistDeezerIDParams) error
 	SetArtistImage(ctx context.Context, arg SetArtistImageParams) error
 	SetRating(ctx context.Context, arg SetRatingParams) error
