@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"path/filepath"
 	"strconv"
-	"strings"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/raloonsoc/sonora/internal/db/sqlc"
@@ -106,23 +105,10 @@ func ProcessFile(ctx context.Context, path string, queries *sqlc.Queries, coverA
 
 	coverPath := filepath.Join(coverArtDir, album.ID.String()+".jpg")
 	if err := extractCoverArt(path, coverPath); err != nil {
-		fallbackCover, err := FetchCoverArtURL(ctx, albumArtistName, albumTitle)
-		if err != nil {
-			slog.Error("ingest: getting fallback cover art failed", "error", err)
-		}
-		if fallbackCover == "" {
-			slog.Error("ingest: fallback cover art not found")
-		}
-		replacedStr := strings.Replace(fallbackCover, "100x100bb.jpg", "600x600bb.jpg", 1)
-		if replacedStr != "" {
-			if err := DownloadCoverArt(ctx, replacedStr, coverPath); err != nil {
-				slog.Error("ingest: downloading fallback cover art failed", "error", err)
-			} else if err := queries.UpdateAlbumCoverArt(ctx, sqlc.UpdateAlbumCoverArtParams{
-				ID:           album.ID,
-				CoverArtPath: coverPath,
-			}); err != nil {
-				slog.Error("ingest: saving fallback cover art path failed", "error", err)
-			}
+		// The album already has a cover from an earlier track; searching
+		// again for every track only repeats the same lookups.
+		if album.CoverArtPath == "" {
+			fetchFallbackCover(ctx, queries, album.ID, albumArtistName, albumTitle, coverPath)
 		}
 	} else if err := queries.UpdateAlbumCoverArt(ctx, sqlc.UpdateAlbumCoverArtParams{
 		ID:           album.ID,
@@ -192,4 +178,25 @@ func ProcessFile(ctx context.Context, path string, queries *sqlc.Queries, coverA
 	}
 
 	return nil
+}
+
+func fetchFallbackCover(ctx context.Context, queries *sqlc.Queries, albumID pgtype.UUID, artist, title, coverPath string) {
+	coverURL, err := FetchCoverArtURL(ctx, artist, title)
+	if err != nil {
+		slog.Warn("ingest: searching fallback cover art failed", "album", title, "error", err)
+	}
+	if coverURL == "" {
+		slog.Info("ingest: no matching fallback cover art", "artist", artist, "album", title)
+		return
+	}
+	if err := DownloadCoverArt(ctx, coverURL, coverPath); err != nil {
+		slog.Error("ingest: downloading fallback cover art failed", "error", err)
+		return
+	}
+	if err := queries.UpdateAlbumCoverArt(ctx, sqlc.UpdateAlbumCoverArtParams{
+		ID:           albumID,
+		CoverArtPath: coverPath,
+	}); err != nil {
+		slog.Error("ingest: saving fallback cover art path failed", "error", err)
+	}
 }

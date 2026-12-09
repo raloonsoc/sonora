@@ -221,3 +221,12 @@ WHERE albums.id = $1
 DELETE FROM albums
 WHERE albums.id = ANY(sqlc.arg(ids)::uuid[])
   AND NOT EXISTS (SELECT 1 FROM tracks WHERE tracks.album_id = albums.id);
+
+-- name: ListAlbumTitlesByTrackArtist :many
+SELECT albums.title FROM albums
+JOIN tracks ON tracks.album_id = albums.id
+JOIN track_artists ON track_artists.track_id = tracks.id
+WHERE track_artists.artist_id = sqlc.arg(artist_id)
+GROUP BY albums.title
+ORDER BY bool_or(albums.artist_id = sqlc.arg(artist_id)) DESC, albums.title
+LIMIT sqlc.arg(row_limit);

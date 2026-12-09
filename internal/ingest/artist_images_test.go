@@ -53,7 +53,7 @@ func TestBackfillArtistImages_FetchesRealTrackArtistsOnly(t *testing.T) {
 	}
 
 	var fetched []string
-	fetcher := ArtistImageFetcher(func(_ context.Context, name string) (ArtistImage, error) {
+	fetcher := ArtistImageFetcher(func(_ context.Context, name string, _ []string) (ArtistImage, error) {
 		fetched = append(fetched, name)
 		return ArtistImage{URL: "https://cdn-images.dzcdn.net/images/artist/96b688020014a21cb80a0268b90287f5/1000x1000-000000-80-0-0.jpg", DeezerID: 399}, nil
 	})
@@ -104,7 +104,7 @@ func TestBackfillArtistImages_RecordsConfirmedMissAsChecked(t *testing.T) {
 	artist := createArtistWithTrack(t, queries, "Unknown Artist")
 
 	var calls int
-	fetcher := ArtistImageFetcher(func(_ context.Context, _ string) (ArtistImage, error) {
+	fetcher := ArtistImageFetcher(func(_ context.Context, _ string, _ []string) (ArtistImage, error) {
 		calls++
 		return ArtistImage{}, nil
 	})
@@ -138,7 +138,7 @@ func TestBackfillArtistImages_LookupErrorIsRetried(t *testing.T) {
 
 	artist := createArtistWithTrack(t, queries, "Radiohead")
 
-	failing := ArtistImageFetcher(func(_ context.Context, _ string) (ArtistImage, error) {
+	failing := ArtistImageFetcher(func(_ context.Context, _ string, _ []string) (ArtistImage, error) {
 		return ArtistImage{}, errors.New("quota limit exceeded")
 	})
 	if err := BackfillArtistImages(ctx, queries, failing, 10, 0); err != nil {
@@ -153,7 +153,7 @@ func TestBackfillArtistImages_LookupErrorIsRetried(t *testing.T) {
 		t.Fatal("image_checked_at must stay NULL after a failed lookup")
 	}
 
-	succeeding := ArtistImageFetcher(func(_ context.Context, _ string) (ArtistImage, error) {
+	succeeding := ArtistImageFetcher(func(_ context.Context, _ string, _ []string) (ArtistImage, error) {
 		return ArtistImage{URL: "https://cdn-images.dzcdn.net/images/artist/96b688020014a21cb80a0268b90287f5/1000x1000-000000-80-0-0.jpg", DeezerID: 399}, nil
 	})
 	if err := BackfillArtistImages(ctx, queries, succeeding, 10, 0); err != nil {
@@ -180,7 +180,7 @@ func TestBackfillArtistImages_ContinuesPastFailedArtist(t *testing.T) {
 	succeeded := createArtistWithTrack(t, queries, "B Artist")
 
 	calls := 0
-	fetcher := ArtistImageFetcher(func(_ context.Context, name string) (ArtistImage, error) {
+	fetcher := ArtistImageFetcher(func(_ context.Context, name string, _ []string) (ArtistImage, error) {
 		calls++
 		if calls > 5 {
 			return ArtistImage{}, errors.New("fetcher called too many times")
@@ -224,7 +224,7 @@ func TestBackfillArtistImages_AbortsAfterConsecutiveFailures(t *testing.T) {
 	}
 
 	calls := 0
-	fetcher := ArtistImageFetcher(func(_ context.Context, _ string) (ArtistImage, error) {
+	fetcher := ArtistImageFetcher(func(_ context.Context, _ string, _ []string) (ArtistImage, error) {
 		calls++
 		return ArtistImage{}, errors.New("deezer unavailable")
 	})
@@ -244,5 +244,23 @@ func TestBackfillArtistImages_AbortsAfterConsecutiveFailures(t *testing.T) {
 		if artist.ImageCheckedAt.Valid {
 			t.Errorf("artist %q was marked as checked despite a failing lookup", artist.Name)
 		}
+	}
+}
+
+func TestBackfillArtistImages_PassesTheArtistsAlbumTitles(t *testing.T) {
+	queries := testQueries(t)
+	createArtistWithTrack(t, queries, "BAILEY")
+
+	var got []string
+	fetcher := ArtistImageFetcher(func(_ context.Context, _ string, albumTitles []string) (ArtistImage, error) {
+		got = albumTitles
+		return ArtistImage{}, nil
+	})
+	if err := BackfillArtistImages(t.Context(), queries, fetcher, 10, 0); err != nil {
+		t.Fatalf("BackfillArtistImages: %v", err)
+	}
+
+	if len(got) != 1 || got[0] != "BAILEY Album" {
+		t.Errorf("album titles = %v, want [BAILEY Album]", got)
 	}
 }

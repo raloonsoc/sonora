@@ -115,11 +115,15 @@ func NewClient(httpClient *http.Client) *Client {
 	return &Client{HTTPClient: httpClient}
 }
 
-// NormalizeName collapses whitespace and is used for case-insensitive exact
-// matches: Deezer's search fuzzy-matches, so a result is only accepted when
-// its normalized name equals the wanted name.
+// apostrophes folds the typographic apostrophes catalogs use (Deezer writes
+// "CAN′T" with a prime) onto the ASCII one most file tags use.
+var apostrophes = strings.NewReplacer("\u2019", "'", "\u2018", "'", "\u2032", "'", "\u02bc", "'", "`", "'")
+
+// NormalizeName collapses whitespace and folds apostrophe variants, and is
+// used for case-insensitive exact matches: Deezer's search fuzzy-matches, so
+// a result is only accepted when its normalized name equals the wanted name.
 func NormalizeName(name string) string {
-	return strings.Join(strings.Fields(name), " ")
+	return strings.Join(strings.Fields(apostrophes.Replace(name)), " ")
 }
 
 // IsPlaceholderImage reports whether a Deezer image URL has no real picture.
@@ -198,26 +202,33 @@ func (c *Client) TopTracks(ctx context.Context, id int64, limit int) ([]Track, e
 // SearchAlbum returns the first album whose artist and title exactly match,
 // or nil when there is no exact match.
 func (c *Client) SearchAlbum(ctx context.Context, artistName, title string) (*Album, error) {
-	var result struct {
-		Data []Album `json:"data"`
-	}
-	query := url.Values{
-		"q":     {artistName + " " + title},
-		"limit": {strconv.Itoa(searchAlbumLimit)},
-	}
-	if err := c.get(ctx, "/search/album", query, &result); err != nil {
+	albums, err := c.SearchAlbums(ctx, artistName+" "+title)
+	if err != nil {
 		return nil, err
 	}
 	wantedArtist := NormalizeName(artistName)
 	wantedTitle := NormalizeName(title)
-	for i := range result.Data {
-		album := &result.Data[i]
+	for i := range albums {
+		album := &albums[i]
 		if strings.EqualFold(NormalizeName(album.Title), wantedTitle) &&
 			strings.EqualFold(NormalizeName(album.Artist.Name), wantedArtist) {
 			return album, nil
 		}
 	}
 	return nil, nil
+}
+
+// SearchAlbums returns Deezer's fuzzy album search results for query,
+// unfiltered; callers decide what counts as a match.
+func (c *Client) SearchAlbums(ctx context.Context, query string) ([]Album, error) {
+	var result struct {
+		Data []Album `json:"data"`
+	}
+	values := url.Values{"q": {query}, "limit": {strconv.Itoa(searchAlbumLimit)}}
+	if err := c.get(ctx, "/search/album", values, &result); err != nil {
+		return nil, err
+	}
+	return result.Data, nil
 }
 
 func (c *Client) get(ctx context.Context, path string, query url.Values, out any) error {

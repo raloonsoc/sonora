@@ -190,6 +190,41 @@ func (q *Queries) GetLibraryLastModified(ctx context.Context) (pgtype.Timestampt
 	return last_modified, err
 }
 
+const listAlbumTitlesByTrackArtist = `-- name: ListAlbumTitlesByTrackArtist :many
+SELECT albums.title FROM albums
+JOIN tracks ON tracks.album_id = albums.id
+JOIN track_artists ON track_artists.track_id = tracks.id
+WHERE track_artists.artist_id = $1
+GROUP BY albums.title
+ORDER BY bool_or(albums.artist_id = $1) DESC, albums.title
+LIMIT $2
+`
+
+type ListAlbumTitlesByTrackArtistParams struct {
+	ArtistID pgtype.UUID `json:"artist_id"`
+	RowLimit int32       `json:"row_limit"`
+}
+
+func (q *Queries) ListAlbumTitlesByTrackArtist(ctx context.Context, arg ListAlbumTitlesByTrackArtistParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listAlbumTitlesByTrackArtist, arg.ArtistID, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var title string
+		if err := rows.Scan(&title); err != nil {
+			return nil, err
+		}
+		items = append(items, title)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAlbumsAlphabetical = `-- name: ListAlbumsAlphabetical :many
 SELECT
     albums.id, albums.title, albums.artist_id, albums.release_year, albums.cover_art_path, albums.created_at,

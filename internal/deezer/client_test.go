@@ -226,3 +226,11 @@ func (c *Client) withURL(rawURL string) *Client {
 	c.BaseURL = rawURL
 	return c
 }
+
+func TestNormalizeName_FoldsApostropheVariants(t *testing.T) {
+	for _, name := range []string{"CAN′T  KILL ME", "CAN’T KILL ME", "CAN`T KILL ME"} {
+		if got := NormalizeName(name); got != "CAN'T KILL ME" {
+			t.Errorf("NormalizeName(%q) = %q, want %q", name, got, "CAN'T KILL ME")
+		}
+	}
+}

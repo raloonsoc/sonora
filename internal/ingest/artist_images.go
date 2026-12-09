@@ -15,6 +15,7 @@ const (
 	ArtistImageBackfillDelay           = time.Second
 
 	artistImageMaxConsecutiveFailures = 3
+	artistImageAlbumHints             = 3
 )
 
 // BackfillArtistImages looks up photos for artists that no lookup has
@@ -54,7 +55,18 @@ func BackfillArtistImages(ctx context.Context, queries *sqlc.Queries, fetcher Ar
 			afterName = pgtype.Text{String: artist.Name, Valid: true}
 			afterID = artist.ID
 
-			image, fetchErr := fetcher(ctx, artist.Name)
+			albumTitles, err := queries.ListAlbumTitlesByTrackArtist(ctx, sqlc.ListAlbumTitlesByTrackArtistParams{
+				ArtistID: artist.ID,
+				RowLimit: artistImageAlbumHints,
+			})
+			if err != nil {
+				if ctx.Err() != nil {
+					return nil
+				}
+				return fmt.Errorf("ingest: listing albums of artist %q: %w", artist.Name, err)
+			}
+
+			image, fetchErr := fetcher(ctx, artist.Name, albumTitles)
 			if fetchErr != nil {
 				if ctx.Err() != nil {
 					return nil

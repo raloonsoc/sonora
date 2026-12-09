@@ -48,7 +48,7 @@ It is written in Go and ships as a single static binary, backed by PostgreSQL. N
 
 - **Polling watcher** that picks up new files on a configurable interval and behaves the same natively or inside a container.
 - **Metadata** read with `ffprobe` from `.flac`, `.mp3`, `.m4a`, `.aac`, `.opus`, `.ogg` and `.wav`.
-- **Cover art** from embedded pictures, with the iTunes Search API as a fallback.
+- **Cover art** from embedded pictures, with iTunes and Deezer search as a fallback. A search result is only used when its title matches and its artist matches (or it is the only artist with an album of that title), so a fuzzy hit never becomes the wrong cover.
 - **Artist photos** from Deezer's public search, looked up in the background and served as OpenSubsonic `artistImageUrl`.
 - **External metadata** such as similar artists and songs, top songs and album art from Deezer, with local-only fallbacks.
 - **Album grouping** by `album_artist`, and **multi-artist credits** parsed from `&`, `,`, `feat.`, `ft.` and `featuring`.
@@ -211,7 +211,7 @@ A polling watcher scans the library every 30 seconds by default and ingests any 
 
 Polling is deliberate. `fsnotify` does not reliably see host-side changes through Docker Desktop or OrbStack bind mounts, which is how most people run Sonora.
 
-Artist photos are looked up in the background for every real track artist, including artists that were already in the library before photos existed. Photos stored by older versions are re-checked once and replaced, so a fuzzy match cannot persist. Each artist is queried once: a confirmed miss is recorded so it is not retried, while a failed lookup is retried on a later pass. Composite `album_artist` names are never queried. Sonora stores the remote URL rather than downloading the image, and `getCoverArt` for an artist answers with a `302` redirect to Deezer's CDN.
+Artist photos are looked up in the background for every real track artist, including artists that were already in the library before photos existed. Photos stored by older versions are re-checked once and replaced, so a fuzzy match cannot persist. Each artist is queried once: a confirmed miss is recorded so it is not retried, while a failed lookup is retried on a later pass. Composite `album_artist` names are never queried. When several Deezer artists share a name, one of the artist's albums is searched first to pick the right one. Sonora stores the remote URL rather than downloading the image, and `getCoverArt` for an artist answers with a `302` redirect to Deezer's CDN.
 
 ### Streaming
 
@@ -302,7 +302,7 @@ Database access uses [`sqlc`](https://sqlc.dev): hand-written SQL compiled into 
 
 - PostgreSQL schema with `golang-migrate` migrations, `sqlc` queries and automatic migration on startup.
 - Container-safe polling watcher.
-- Ingestion: metadata, ReplayGain, cover art with iTunes fallback, artist and album dedup, multi-artist credits and Deezer artist photos.
+- Ingestion: metadata, ReplayGain, cover art with iTunes and Deezer fallback, artist and album dedup, multi-artist credits and Deezer artist photos.
 - Chromaprint duplicate detection.
 - Streaming with Range support, FLAC passthrough and Opus, AAC or MP3 transcoding negotiated through the `format` parameter.
 - bcrypt and AES-256-GCM credentials, Subsonic token and password auth, and `sonora create-user`.
