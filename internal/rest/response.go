@@ -17,7 +17,7 @@ import (
 // successful responses and error envelopes can never disagree.
 const (
 	Version       = "1.16.1"
-	ServerVersion = "0.3.0"
+	ServerVersion = "0.3.1"
 	ServerType    = "sonora"
 	xmlns         = "http://subsonic.org/restapi"
 )
