@@ -26,6 +26,7 @@ type Querier interface {
 	CreateTrackArtist(ctx context.Context, arg CreateTrackArtistParams) error
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
 	DeleteAlbum(ctx context.Context, id pgtype.UUID) error
+	DeleteAlbumsWithoutTracks(ctx context.Context, ids []pgtype.UUID) error
 	DeleteArtist(ctx context.Context, id pgtype.UUID) error
 	DeleteBookmark(ctx context.Context, arg DeleteBookmarkParams) error
 	DeleteExpiredRefreshTokens(ctx context.Context) error
@@ -37,6 +38,7 @@ type Querier interface {
 	DeleteRefreshTokensByUser(ctx context.Context, userID pgtype.UUID) error
 	DeleteShare(ctx context.Context, id pgtype.UUID) (int64, error)
 	DeleteTrack(ctx context.Context, id pgtype.UUID) error
+	DeleteTrackByPath(ctx context.Context, path string) (pgtype.UUID, error)
 	DeleteUser(ctx context.Context, id pgtype.UUID) error
 	GetActiveShare(ctx context.Context, id pgtype.UUID) (Share, error)
 	GetAlbum(ctx context.Context, id pgtype.UUID) (Album, error)

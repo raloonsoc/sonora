@@ -69,6 +69,11 @@ RETURNING *;
 DELETE FROM tracks
 WHERE id = $1;
 
+-- name: DeleteTrackByPath :one
+DELETE FROM tracks
+WHERE path = $1
+RETURNING album_id;
+
 -- name: ScrobbleTrack :exec
 UPDATE tracks
 SET play_count = play_count + 1,

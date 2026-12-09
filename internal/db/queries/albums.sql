@@ -216,3 +216,8 @@ SET artist_id = (
 )
 WHERE albums.id = $1
   AND EXISTS (SELECT 1 FROM tracks WHERE tracks.album_id = albums.id);
+
+-- name: DeleteAlbumsWithoutTracks :exec
+DELETE FROM albums
+WHERE albums.id = ANY(sqlc.arg(ids)::uuid[])
+  AND NOT EXISTS (SELECT 1 FROM tracks WHERE tracks.album_id = albums.id);

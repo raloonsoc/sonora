@@ -53,6 +53,17 @@ func (q *Queries) DeleteAlbum(ctx context.Context, id pgtype.UUID) error {
 	return err
 }
 
+const deleteAlbumsWithoutTracks = `-- name: DeleteAlbumsWithoutTracks :exec
+DELETE FROM albums
+WHERE albums.id = ANY($1::uuid[])
+  AND NOT EXISTS (SELECT 1 FROM tracks WHERE tracks.album_id = albums.id)
+`
+
+func (q *Queries) DeleteAlbumsWithoutTracks(ctx context.Context, ids []pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteAlbumsWithoutTracks, ids)
+	return err
+}
+
 const getAlbum = `-- name: GetAlbum :one
 SELECT id, title, artist_id, release_year, cover_art_path, created_at FROM albums
 WHERE id = $1

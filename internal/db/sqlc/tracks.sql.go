@@ -98,6 +98,19 @@ func (q *Queries) DeleteTrack(ctx context.Context, id pgtype.UUID) error {
 	return err
 }
 
+const deleteTrackByPath = `-- name: DeleteTrackByPath :one
+DELETE FROM tracks
+WHERE path = $1
+RETURNING album_id
+`
+
+func (q *Queries) DeleteTrackByPath(ctx context.Context, path string) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, deleteTrackByPath, path)
+	var album_id pgtype.UUID
+	err := row.Scan(&album_id)
+	return album_id, err
+}
+
 const getTrack = `-- name: GetTrack :one
 SELECT id, title, album_id, artist_id, genre, track_number, disc_number, duration_seconds, path, format, replay_gain_track_db, bit_depth, sample_rate, channels, play_count, last_played_at, bit_rate, size_bytes, fingerprint FROM tracks
 WHERE id = $1

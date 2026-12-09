@@ -2,13 +2,18 @@ package ingest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/raloonsoc/sonora/internal/db/sqlc"
 )
 
@@ -109,6 +114,7 @@ func scanLibrary(ctx context.Context, path string, queries *sqlc.Queries, proces
 
 	status.SetCount(0)
 	scanned := 0
+	seen := make(map[string]bool, len(paths))
 	if err := filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -120,6 +126,7 @@ func scanLibrary(ctx context.Context, path string, queries *sqlc.Queries, proces
 			return nil //not valid filetype
 		}
 		scanned++
+		seen[p] = true
 		status.SetCount(scanned)
 		if pathRoute[p] {
 			return nil //exists in db
@@ -136,7 +143,57 @@ func scanLibrary(ctx context.Context, path string, queries *sqlc.Queries, proces
 		if ctx.Err() != nil {
 			return nil
 		}
+		// A partial walk can't tell deleted files from unvisited ones.
 		slog.Error("ingest: walking library path failed", "path", path, "error", err)
+		return nil
 	}
+
+	if scanned == 0 {
+		// An empty library almost always means an unmounted or unreachable
+		// volume, not that every file was deleted; pruning would wipe the
+		// whole database.
+		if len(paths) > 0 {
+			slog.Warn("ingest: library is empty, skipping removal of missing tracks", "path", path)
+		}
+		return nil
+	}
+
+	return pruneMissingTracks(ctx, path, paths, seen, queries)
+}
+
+func pruneMissingTracks(ctx context.Context, root string, paths []string, seen map[string]bool, queries *sqlc.Queries) error {
+	var albumIDs []pgtype.UUID
+	for _, p := range paths {
+		if seen[p] || !isWithin(root, p) {
+			continue
+		}
+		if _, err := os.Stat(p); !errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		albumID, err := queries.DeleteTrackByPath(ctx, p)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("ingest: removing missing track %s: %w", p, err)
+		}
+		albumIDs = append(albumIDs, albumID)
+	}
+
+	if len(albumIDs) == 0 {
+		return nil
+	}
+	if err := queries.DeleteAlbumsWithoutTracks(ctx, albumIDs); err != nil {
+		return fmt.Errorf("ingest: removing empty albums: %w", err)
+	}
+	slog.Info("ingest: removed tracks whose files no longer exist", "count", len(albumIDs))
 	return nil
+}
+
+func isWithin(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
