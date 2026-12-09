@@ -74,11 +74,14 @@ func ProcessFile(ctx context.Context, path string, queries *sqlc.Queries, coverA
 	})
 	// Without an album_artist tag, a track with a different artist (e.g. a
 	// feat.) would fork a second album with the same title. Sibling files in
-	// the same directory with the same album title are treated as one album.
-	if err != nil && albumArtistTag == "" {
+	// the same directory with the same album title and year are treated as
+	// one album. Some taggers copy each track's artist into album_artist,
+	// which carries no album-level information, so it is treated as missing.
+	if err != nil && (albumArtistTag == "" || albumArtistTag == artistName) {
 		album, err = queries.GetAlbumByTitleInDirectory(ctx, sqlc.GetAlbumByTitleInDirectoryParams{
-			Title: albumTitle,
-			Dir:   filepath.Dir(path),
+			Title:       albumTitle,
+			Dir:         filepath.Dir(path),
+			ReleaseYear: releaseYear,
 		})
 	}
 	if err != nil {

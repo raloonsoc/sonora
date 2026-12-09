@@ -203,6 +203,9 @@ SELECT albums.* FROM albums
 JOIN tracks ON tracks.album_id = albums.id
 WHERE albums.title = sqlc.arg(title)
   AND regexp_replace(tracks.path, '/[^/]*$', '') = sqlc.arg(dir)::text
+  AND (albums.release_year IS NULL
+       OR sqlc.narg(release_year)::int IS NULL
+       OR albums.release_year = sqlc.narg(release_year)::int)
 LIMIT 1;
 
 -- name: SetAlbumArtistToMostFrequent :exec

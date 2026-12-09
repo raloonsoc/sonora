@@ -112,16 +112,20 @@ SELECT albums.id, albums.title, albums.artist_id, albums.release_year, albums.co
 JOIN tracks ON tracks.album_id = albums.id
 WHERE albums.title = $1
   AND regexp_replace(tracks.path, '/[^/]*$', '') = $2::text
+  AND (albums.release_year IS NULL
+       OR $3::int IS NULL
+       OR albums.release_year = $3::int)
 LIMIT 1
 `
 
 type GetAlbumByTitleInDirectoryParams struct {
-	Title string `json:"title"`
-	Dir   string `json:"dir"`
+	Title       string      `json:"title"`
+	Dir         string      `json:"dir"`
+	ReleaseYear pgtype.Int4 `json:"release_year"`
 }
 
 func (q *Queries) GetAlbumByTitleInDirectory(ctx context.Context, arg GetAlbumByTitleInDirectoryParams) (Album, error) {
-	row := q.db.QueryRow(ctx, getAlbumByTitleInDirectory, arg.Title, arg.Dir)
+	row := q.db.QueryRow(ctx, getAlbumByTitleInDirectory, arg.Title, arg.Dir, arg.ReleaseYear)
 	var i Album
 	err := row.Scan(
 		&i.ID,

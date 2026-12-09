@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -246,5 +247,69 @@ func TestProcessFile_KeepsSameTitleAlbumsInDifferentDirectoriesApart(t *testing.
 		}); err != nil {
 			t.Fatalf("%s lost their own album: %v", name, err)
 		}
+	}
+}
+
+func TestProcessFile_GroupsFolderWhenAlbumArtistOnlyRepeatsTrackArtist(t *testing.T) {
+	queries := testQueries(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	for i, artist := range []string{"roomtrash6", "yyy891", "yyy891", "8BELIAL"} {
+		path := filepath.Join(dir, strconv.Itoa(i+1)+".flac")
+		writeTaggedFLAC(t, path, map[string]string{
+			"title":        "Song " + strconv.Itoa(i+1),
+			"artist":       artist,
+			"album_artist": artist,
+			"album":        "Mixtape",
+			"date":         "2024-05-03",
+			"track":        strconv.Itoa(i + 1),
+		})
+		if err := ProcessFile(ctx, path, queries, t.TempDir()); err != nil {
+			t.Fatalf("ProcessFile %s: %v", path, err)
+		}
+	}
+
+	albums, err := queries.ListAlbumsAlphabetical(ctx, sqlc.ListAlbumsAlphabeticalParams{Limit: 10})
+	if err != nil {
+		t.Fatalf("ListAlbumsAlphabetical: %v", err)
+	}
+	if len(albums) != 1 || albums[0].SongCount != 4 {
+		t.Fatalf("got %d albums, want 1 album with 4 songs", len(albums))
+	}
+	artist, err := queries.GetArtist(ctx, albums[0].ArtistID)
+	if err != nil {
+		t.Fatalf("GetArtist: %v", err)
+	}
+	if artist.Name != "yyy891" {
+		t.Errorf("album artist = %q, want the most frequent artist yyy891", artist.Name)
+	}
+}
+
+func TestProcessFile_KeepsSameTitleAlbumsOfDifferentYearsInOneFolderApart(t *testing.T) {
+	queries := testQueries(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	for _, f := range []struct{ artist, date string }{{"Queen", "1981"}, {"ABBA", "1992"}} {
+		path := filepath.Join(dir, f.artist+".flac")
+		writeTaggedFLAC(t, path, map[string]string{
+			"title":        "Song",
+			"artist":       f.artist,
+			"album_artist": f.artist,
+			"album":        "Greatest Hits",
+			"date":         f.date,
+		})
+		if err := ProcessFile(ctx, path, queries, t.TempDir()); err != nil {
+			t.Fatalf("ProcessFile %s: %v", path, err)
+		}
+	}
+
+	albums, err := queries.ListAlbumsAlphabetical(ctx, sqlc.ListAlbumsAlphabeticalParams{Limit: 10})
+	if err != nil {
+		t.Fatalf("ListAlbumsAlphabetical: %v", err)
+	}
+	if len(albums) != 2 {
+		t.Fatalf("got %d albums, want 2 (different years must not merge)", len(albums))
 	}
 }
