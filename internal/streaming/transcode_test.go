@@ -179,6 +179,31 @@ func TestTranscodeCancelledContext(t *testing.T) {
 	}
 }
 
+func TestStereoProfileMatchesOriginMain(t *testing.T) {
+	// Exact profile() strings from origin/main before multichannel support.
+	cases := []struct {
+		name        string
+		format      TranscodeFormat
+		maxBitRate  int
+		wantProfile string
+	}{
+		{"opus uncapped", formatOpus, 0, "libopus|128k|48000|ogg|"},
+		{"opus capped 96", formatOpus, 96, "libopus|96k|48000|ogg||-vbr constrained"},
+		{"aac uncapped", formatAAC, 0, "aac|192k|48000|ipod|-movflags frag_keyframe+empty_moov"},
+		{"aac capped 96", formatAAC, 96, "aac|96k|48000|ipod|-movflags frag_keyframe+empty_moov"},
+		{"mp3 uncapped", formatMP3, 0, "libmp3lame|192k|48000|mp3|"},
+		{"mp3 capped 100", formatMP3, 100, "libmp3lame|96k|48000|mp3|"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tc.format.withChannels(2).withMaxBitRate(tc.maxBitRate)
+			if got.profile() != tc.wantProfile {
+				t.Errorf("profile() = %q, want %q", got.profile(), tc.wantProfile)
+			}
+		})
+	}
+}
+
 func TestWithChannelsAndFFmpegArgs(t *testing.T) {
 	t.Run("stereo and lower leave profile and cache key unchanged", func(t *testing.T) {
 		for _, ch := range []int{0, 1, 2} {
@@ -194,7 +219,7 @@ func TestWithChannelsAndFFmpegArgs(t *testing.T) {
 		}
 	})
 
-	t.Run("opus surround scales bitrate and sets mapping_family 1", func(t *testing.T) {
+	t.Run("opus surround scales bitrate, sets mapping_family 1 and layout filter", func(t *testing.T) {
 		cases := []struct {
 			channels    int
 			wantBitrate string
@@ -212,27 +237,33 @@ func TestWithChannelsAndFFmpegArgs(t *testing.T) {
 			if !hasArgPair(args, "-mapping_family", "1") {
 				t.Errorf("opus ch=%d: ffmpegArgs = %v, missing -mapping_family 1", tc.channels, args)
 			}
+			if !hasArgPair(args, "-af", opusSurroundLayoutFilter) {
+				t.Errorf("opus ch=%d: ffmpegArgs = %v, missing layout filter", tc.channels, args)
+			}
 			if f.cacheKey() == formatOpus.cacheKey() {
 				t.Errorf("opus ch=%d: expected cacheKey to differ from stereo", tc.channels)
 			}
 		}
 
-		// withMaxBitRate must keep -mapping_family 1 alongside -vbr constrained.
-		capped := formatOpus.withChannels(6).withMaxBitRate(192)
-		if capped.Bitrate != "192k" {
-			t.Errorf("capped opus 5.1 bitrate = %q, want 192k", capped.Bitrate)
+		// Capped surround Opus uses hard CBR (-vbr off) while preserving mapping_family 1 and -af.
+		capped := formatOpus.withChannels(6).withMaxBitRate(128)
+		if capped.Bitrate != "128k" {
+			t.Errorf("capped opus 5.1 bitrate = %q, want 128k", capped.Bitrate)
 		}
 		args := capped.ffmpegArgs()
-		if !hasArgPair(args, "-mapping_family", "1") || !hasArgPair(args, "-vbr", "constrained") {
-			t.Errorf("capped opus 5.1 ffmpegArgs = %v, want both -mapping_family 1 and -vbr constrained", args)
+		if !hasArgPair(args, "-mapping_family", "1") || !hasArgPair(args, "-vbr", "off") || !hasArgPair(args, "-af", opusSurroundLayoutFilter) {
+			t.Errorf("capped opus 5.1 ffmpegArgs = %v, want -mapping_family 1, -vbr off, and layout filter", args)
 		}
 	})
 
-	t.Run("aac surround scales bitrate", func(t *testing.T) {
+	t.Run("aac surround scales bitrate and sets layout filter", func(t *testing.T) {
 		for ch, want := range map[int]string{4: "256k", 6: "384k", 8: "512k"} {
 			f := formatAAC.withChannels(ch)
 			if f.Bitrate != want {
 				t.Errorf("aac ch=%d: bitrate = %q, want %q", ch, f.Bitrate, want)
+			}
+			if !hasArgPair(f.ffmpegArgs(), "-af", aacSurroundLayoutFilter) {
+				t.Errorf("aac ch=%d: ffmpegArgs = %v, missing layout filter", ch, f.ffmpegArgs())
 			}
 			if f.cacheKey() == formatAAC.cacheKey() {
 				t.Errorf("aac ch=%d: expected cacheKey to differ from stereo", ch)
@@ -305,6 +336,104 @@ func TestTranscodeMultichannel(t *testing.T) {
 				t.Errorf("channel_layout = %q, want one of %v", layout, tc.wantMats)
 			}
 		})
+	}
+}
+
+func TestTranscodeSurroundLayouts(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not found")
+	}
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		t.Skip("ffprobe not found")
+	}
+
+	dir := t.TempDir()
+	cases := []struct {
+		name     string
+		buildArg []string
+		srcCh    int
+		opusCh   int
+		aacCh    int
+	}{
+		{"2.1", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=2.1", "-c:a", "pcm_s16le"}, 3, 2, 3},
+		{"3.0", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=3.0", "-c:a", "pcm_s16le"}, 3, 3, 3},
+		{"4.0", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=4.0", "-c:a", "pcm_s16le"}, 4, 5, 4},
+		{"quad", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=quad", "-c:a", "pcm_s16le"}, 4, 4, 4},
+		{"5.0", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=5.0", "-c:a", "pcm_s16le"}, 5, 5, 5},
+		{"5.0_side", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=5.0(side)", "-c:a", "pcm_s16le"}, 5, 5, 5},
+		{"5.1", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=5.1", "-c:a", "pcm_s16le"}, 6, 6, 6},
+		{"5.1_side", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=5.1(side)", "-c:a", "pcm_s16le"}, 6, 6, 6},
+		{"6.1", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=6.1", "-c:a", "pcm_s16le"}, 7, 7, 7},
+		{"7.1", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=7.1", "-c:a", "pcm_s16le"}, 8, 8, 8},
+		{"10ch", []string{"-f", "lavfi", "-i", "anullsrc=r=48000:cl=10c:d=0.5", "-c:a", "pcm_s16le"}, 10, 6, 6},
+		{"16ch", []string{"-f", "lavfi", "-i", "anullsrc=r=48000:cl=16c:d=0.5", "-c:a", "pcm_s16le"}, 16, 8, 8},
+		{"ac3_5.1_side", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-filter_complex", "[0]asplit=6[a][b][c][d][e][f];[a][b][c][d][e][f]amerge=inputs=6,channelmap=channel_layout=5.1", "-c:a", "ac3"}, 6, 6, 6},
+		{"eac3_5.1_side", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-filter_complex", "[0]asplit=6[a][b][c][d][e][f];[a][b][c][d][e][f]amerge=inputs=6,channelmap=channel_layout=5.1", "-c:a", "eac3"}, 6, 6, 6},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ext := "wav"
+			switch tc.name {
+			case "ac3_5.1_side":
+				ext = "ac3"
+			case "eac3_5.1_side":
+				ext = "eac3"
+			}
+			src := filepath.Join(dir, tc.name+"."+ext)
+			args := append([]string{"-v", "error", "-y"}, tc.buildArg...)
+			args = append(args, src)
+			if out, err := exec.Command("ffmpeg", args...).CombinedOutput(); err != nil {
+				t.Fatalf("generating %s: %v: %s", tc.name, err, out)
+			}
+
+			opusDest := filepath.Join(dir, tc.name+".opus")
+			if err := Transcode(context.Background(), src, opusDest, formatOpus.withChannels(tc.srcCh)); err != nil {
+				t.Fatalf("opus transcode %s: %v", tc.name, err)
+			}
+			if ch, layout := probeChannels(t, opusDest); ch != tc.opusCh {
+				t.Errorf("opus %s: channels = %d (%s), want %d", tc.name, ch, layout, tc.opusCh)
+			}
+
+			aacDest := filepath.Join(dir, tc.name+".m4a")
+			if err := Transcode(context.Background(), src, aacDest, formatAAC.withChannels(tc.srcCh)); err != nil {
+				t.Fatalf("aac transcode %s: %v", tc.name, err)
+			}
+			if ch, layout := probeChannels(t, aacDest); ch != tc.aacCh {
+				t.Errorf("aac %s: channels = %d (%s), want %d", tc.name, ch, layout, tc.aacCh)
+			}
+		})
+	}
+}
+
+func TestTranscodeOpusSurroundHardCBR(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not found")
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src51.flac")
+	if out, err := exec.Command(
+		"ffmpeg", "-v", "error", "-y",
+		"-f", "lavfi", "-i", "sine=f=440:d=5",
+		"-filter_complex", "[0]asplit=6[a][b][c][d][e][f];[a][b][c][d][e][f]amerge=inputs=6,channelmap=channel_layout=5.1",
+		"-c:a", "flac", src,
+	).CombinedOutput(); err != nil {
+		t.Fatalf("generating 5.1 source: %v: %s", err, out)
+	}
+
+	for maxBitRate, target := range map[int]int{32: 32000, 128: 128000} {
+		dest := filepath.Join(dir, strconv.Itoa(maxBitRate)+".opus")
+		if err := Transcode(context.Background(), src, dest, formatOpus.withChannels(6).withMaxBitRate(maxBitRate)); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(dest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Allow small Ogg container overhead (up to 3 kbps) without VBR overshoot.
+		if bps := probeBitRate(t, data, "opus"); bps > target+3000 || bps < target-4000 {
+			t.Errorf("maxBitRate=%d: surround opus bit_rate = %d bps, want about %d", maxBitRate, bps, target)
+		}
 	}
 }
 

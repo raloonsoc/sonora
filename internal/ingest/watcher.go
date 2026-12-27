@@ -26,9 +26,6 @@ var audioExtensions = map[string]bool{
 	".ogg":  true,
 	".wav":  true,
 	".mka":  true,
-	".ac3":  true,
-	".eac3": true,
-	".ec3":  true,
 	".mp4":  true,
 }
 
@@ -36,13 +33,55 @@ var audioExtensions = map[string]bool{
 // getScanStatus. It is shared by the watcher goroutine and request handlers,
 // so every access is guarded by the mutex.
 type ScanStatus struct {
-	mu       sync.RWMutex
-	scanning bool
-	count    int
+	mu            sync.RWMutex
+	scanning      bool
+	count         int
+	skippedVideos map[string]int64
 }
 
 func NewScanStatus() *ScanStatus {
 	return &ScanStatus{}
+}
+
+func (s *ScanStatus) MarkVideoSkipped(path string, modTime int64) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.skippedVideos == nil {
+		s.skippedVideos = make(map[string]int64)
+	}
+	s.skippedVideos[path] = modTime
+}
+
+func (s *ScanStatus) isVideoSkipped(path string, modTime int64) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.RLock()
+	recorded, ok := s.skippedVideos[path]
+	s.mu.RUnlock()
+	if !ok {
+		return false
+	}
+	if recorded == modTime {
+		return true
+	}
+	s.mu.Lock()
+	delete(s.skippedVideos, path)
+	s.mu.Unlock()
+	return false
+}
+
+func (s *ScanStatus) hasSkippedVideo(path string) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.RLock()
+	_, ok := s.skippedVideos[path]
+	s.mu.RUnlock()
+	return ok
 }
 
 func (s *ScanStatus) Status() (scanning bool, count int) {
@@ -131,6 +170,16 @@ func scanLibrary(ctx context.Context, path string, queries *sqlc.Queries, proces
 		}
 		if !audioExtensions[filepath.Ext(p)] {
 			return nil //not valid filetype
+		}
+		if status.hasSkippedVideo(p) {
+			info, err := os.Stat(p)
+			if err != nil {
+				slog.Warn("ingest: statting skipped video file failed", "path", p, "error", err)
+				return nil
+			}
+			if status.isVideoSkipped(p, info.ModTime().UnixNano()) {
+				return nil
+			}
 		}
 		scanned++
 		seen[p] = true

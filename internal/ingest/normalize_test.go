@@ -1,6 +1,9 @@
 package ingest
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 func TestTrackFromProbe(t *testing.T) {
 	output, err := probeFile("testdata/test.flac")
@@ -73,8 +76,9 @@ func TestTrackFromProbe_VideoStreamRejected(t *testing.T) {
 		},
 	}
 
-	if _, err := trackFromProbe("movie.mp4", output); err == nil {
-		t.Fatal("expected error for file with video stream, got nil")
+	_, err := trackFromProbe("movie.mp4", output)
+	if !errors.Is(err, ErrVideoFile) {
+		t.Fatalf("err = %v, want ErrVideoFile", err)
 	}
 }
 

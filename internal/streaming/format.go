@@ -1,6 +1,25 @@
 package streaming
 
-import "strings"
+import (
+	"path/filepath"
+	"strings"
+)
+
+// TrackSuffixAndContentType returns the Subsonic suffix and MIME type for an
+// original (non-transcoded) track file. For container formats that commonly
+// wrap varied codecs (.mp4, .mka), the container extension determines both so
+// e.g. E-AC-3 in MP4 is advertised as mp4 / audio/mp4 rather than audio/eac3.
+// All previously supported extensions keep their codec-based mapping.
+func TrackSuffixAndContentType(format, path string) (suffix, contentType string) {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".mp4":
+		return "mp4", "audio/mp4"
+	case ".mka":
+		return "mka", "audio/x-matroska"
+	default:
+		return format, ContentTypeForFormat(format)
+	}
+}
 
 // ContentTypeForFormat maps a track's ffprobe codec name (as stored in
 // tracks.format) to the MIME type Sonora serves it with. Streams and Subsonic
@@ -17,14 +36,8 @@ func ContentTypeForFormat(format string) string {
 		return "audio/flac"
 	case f == "mp3":
 		return "audio/mpeg"
-	case f == "aac", f == "alac", f == "m4a", f == "mp4":
+	case f == "aac", f == "alac", f == "m4a":
 		return "audio/mp4"
-	case f == "ac3":
-		return "audio/ac3"
-	case f == "eac3", f == "ec3":
-		return "audio/eac3"
-	case f == "mka", f == "matroska":
-		return "audio/x-matroska"
 	case f == "opus":
 		return "audio/opus"
 	case f == "vorbis", f == "ogg":

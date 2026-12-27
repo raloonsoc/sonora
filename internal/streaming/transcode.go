@@ -126,6 +126,15 @@ func surroundBitrateKbps(channels, quad, ch51, ch71 int) int {
 	}
 }
 
+// libopus mapping_family 1 only accepts standard Vorbis/surround layouts;
+// side layouts (such as 5.1(side) from AC-3/E-AC-3) and >8-channel layouts
+// fail without remapping to the nearest supported layout.
+const opusSurroundLayoutFilter = "aformat=channel_layouts=mono|stereo|3.0|quad|5.0|5.1|6.1|7.1"
+
+// Native aac also supports 2.1 and 4.0, but rejects >8-channel layouts (e.g.
+// 5.1.4 or 9.1.6) unless remapped.
+const aacSurroundLayoutFilter = "aformat=channel_layouts=mono|stereo|2.1|3.0|4.0|quad|5.0|5.1|6.1|7.1"
+
 // withChannels adapts the format for a source with the given channel count.
 // Mono, stereo and unknown (<= 2) counts leave the format unchanged so
 // existing cache keys remain valid.
@@ -139,10 +148,11 @@ func (f TranscodeFormat) withChannels(channels int) TranscodeFormat {
 		// coupled streams and a narrow LFE band); mapping_family 1 keeps
 		// standard surround channel layouts intact in Ogg Opus.
 		f.Bitrate = strconv.Itoa(surroundBitrateKbps(channels, 192, 256, 384)) + "k"
-		f.CodecArgs = append(slices.Clone(f.CodecArgs), "-mapping_family", "1")
+		f.CodecArgs = append(slices.Clone(f.CodecArgs), "-mapping_family", "1", "-af", opusSurroundLayoutFilter)
 	case "aac":
 		// AAC needs ~64 kbps/ch for surround transparency.
 		f.Bitrate = strconv.Itoa(surroundBitrateKbps(channels, 256, 384, 512)) + "k"
+		f.CodecArgs = append(slices.Clone(f.CodecArgs), "-af", aacSurroundLayoutFilter)
 	case "libmp3lame":
 		// MP3 is limited to 2 channels; downmix explicitly rather than
 		// relying on ffmpeg's silent default.
@@ -158,9 +168,15 @@ func (f TranscodeFormat) withMaxBitRate(maxBitRate int) TranscodeFormat {
 	}
 	f.Bitrate = strconv.Itoa(effectiveBitrateKbps(f, maxBitRate)) + "k"
 	if f.Codec == "libopus" {
-		// libopus' default VBR overshoots the target by 25% or more on tonal
-		// material, so even the 128k default can break a 160k client limit.
-		f.CodecArgs = append(slices.Clone(f.CodecArgs), "-vbr", "constrained")
+		if slices.Contains(f.CodecArgs, "-mapping_family") {
+			// Constrained VBR still overshoots tight caps on surround sources
+			// (e.g. 41 kbps at 32k), so capped surround uses hard CBR.
+			f.CodecArgs = append(slices.Clone(f.CodecArgs), "-vbr", "off")
+		} else {
+			// libopus' default VBR overshoots the target by 25% or more on tonal
+			// material, so even the 128k default can break a 160k client limit.
+			f.CodecArgs = append(slices.Clone(f.CodecArgs), "-vbr", "constrained")
+		}
 	}
 	return f
 }
@@ -216,7 +232,9 @@ func (f TranscodeFormat) ffmpegArgs() []string {
 // where CacheExists would mistake it for a valid cache entry.
 func Transcode(ctx context.Context, sourcePath, destPath string, format TranscodeFormat) error {
 	tmpPath := destPath + ".tmp"
-	args := append([]string{"-y", "-i", sourcePath}, format.ffmpegArgs()...)
+	// -map 0:a:0 keeps ingest and transcoding on the same first audio stream
+	// in multi-track containers without changing profile()/cache keys.
+	args := append([]string{"-y", "-i", sourcePath, "-map", "0:a:0"}, format.ffmpegArgs()...)
 	args = append(args, tmpPath)
 
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)

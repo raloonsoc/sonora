@@ -1,7 +1,9 @@
 package ingest
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -442,10 +444,107 @@ func TestScanLibrary_NullModTimeBaseline(t *testing.T) {
 }
 
 func TestAudioExtensions_AcceptsMultichannelContainers(t *testing.T) {
-	for _, ext := range []string{".flac", ".mp3", ".m4a", ".aac", ".opus", ".ogg", ".wav", ".mka", ".ac3", ".eac3", ".ec3", ".mp4"} {
+	for _, ext := range []string{".flac", ".mp3", ".m4a", ".aac", ".opus", ".ogg", ".wav", ".mka", ".mp4"} {
 		if !audioExtensions[ext] {
 			t.Errorf("audioExtensions[%q] = false, want true", ext)
 		}
+	}
+	for _, ext := range []string{".ac3", ".eac3", ".ec3"} {
+		if audioExtensions[ext] {
+			t.Errorf("audioExtensions[%q] = true, want false", ext)
+		}
+	}
+}
+
+func TestScanLibrary_SkipsVideoRejectedFileUntilModTimeChanges(t *testing.T) {
+	queries := testQueries(t)
+	root := t.TempDir()
+	path := filepath.Join(root, "movie.mp4")
+	if err := os.WriteFile(path, []byte("not audio"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	status := NewScanStatus()
+	status.MarkVideoSkipped(path, info.ModTime().UnixNano())
+
+	processed := make(chan string, 1)
+	if err := scanLibrary(t.Context(), root, queries, processed, status); err != nil {
+		t.Fatalf("scanLibrary: %v", err)
+	}
+	select {
+	case got := <-processed:
+		t.Fatalf("skipped video file %q should not be resent while mtime is unchanged", got)
+	default:
+	}
+
+	newTime := info.ModTime().Add(2 * time.Second)
+	if err := os.Chtimes(path, newTime, newTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := scanLibrary(t.Context(), root, queries, processed, status); err != nil {
+		t.Fatalf("scanLibrary after mtime change: %v", err)
+	}
+	select {
+	case got := <-processed:
+		if got != path {
+			t.Fatalf("processed = %q, want %q", got, path)
+		}
+	default:
+		t.Fatal("expected file to be reconsidered after mtime change")
+	}
+}
+
+func TestProcessFile_VideoRejectionDeletesExistingTrack(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not found")
+	}
+	queries := testQueries(t)
+	ctx := t.Context()
+	root := t.TempDir()
+	path := filepath.Join(root, "track.mp4")
+
+	// First ingest as audio-only mp4.
+	if out, err := exec.Command(
+		"ffmpeg", "-v", "error", "-y",
+		"-f", "lavfi", "-i", "sine=f=440:d=1",
+		"-c:a", "aac",
+		"-metadata", "title=Song",
+		"-metadata", "artist=Artist",
+		"-metadata", "album=Album",
+		path,
+	).CombinedOutput(); err != nil {
+		t.Fatalf("creating audio mp4: %v: %s", err, out)
+	}
+	if err := ProcessFile(ctx, path, queries, t.TempDir()); err != nil {
+		t.Fatalf("initial ProcessFile: %v", err)
+	}
+	if !trackPaths(t, queries)[path] {
+		t.Fatal("expected track to exist after initial ingest")
+	}
+
+	// Replace with a real video file at the same path.
+	if out, err := exec.Command(
+		"ffmpeg", "-v", "error", "-y",
+		"-f", "lavfi", "-i", "sine=f=440:d=1",
+		"-f", "lavfi", "-i", "color=c=red:s=32x32:d=1",
+		"-c:a", "aac", "-c:v", "libx264", "-t", "1",
+		path,
+	).CombinedOutput(); err != nil {
+		t.Fatalf("creating video mp4: %v: %s", err, out)
+	}
+	err := ProcessFile(ctx, path, queries, t.TempDir())
+	if !errors.Is(err, ErrVideoFile) {
+		t.Fatalf("ProcessFile err = %v, want ErrVideoFile", err)
+	}
+	if trackPaths(t, queries)[path] {
+		t.Error("existing track row should be deleted when replaced by a video file")
+	}
+	if got := albumCount(t, queries); got != 0 {
+		t.Errorf("got %d albums, want 0 after deleting the only track", got)
 	}
 }
 

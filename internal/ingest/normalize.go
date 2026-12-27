@@ -1,12 +1,16 @@
 package ingest
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 
 	"github.com/raloonsoc/sonora/internal/domain"
 )
+
+// ErrVideoFile reports a container holding a real (non-attached_pic) video stream.
+var ErrVideoFile = errors.New("video stream present")
 
 func trackFromProbe(path string, output ffprobeOutput) (domain.Track, error) {
 	durationFloat, err := strconv.ParseFloat(output.Format.Duration, 64)
@@ -20,7 +24,7 @@ func trackFromProbe(path string, output ffprobeOutput) (domain.Track, error) {
 	found := false
 	for _, s := range output.Streams {
 		if s.CodecType == "video" && s.Disposition.AttachedPic == 0 {
-			return domain.Track{}, fmt.Errorf("ingest: skipping video file %s", path)
+			return domain.Track{}, fmt.Errorf("ingest: skipping %s: %w", path, ErrVideoFile)
 		}
 		if s.CodecType == "audio" && !found {
 			audioStream = s

@@ -52,7 +52,7 @@ func (h *Handler) StreamHandler(w http.ResponseWriter, r *http.Request) {
 	needsTranscode, format := shouldTranscode(track, requestedFormat, maxBitRate)
 
 	sourcePath := track.Path
-	contentType := ContentTypeForFormat(track.Format)
+	_, contentType := TrackSuffixAndContentType(track.Format, track.Path)
 
 	if needsTranscode {
 		cacheKey := track.ID.String()
@@ -155,7 +155,8 @@ func (h *Handler) DownloadHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.serveFile(w, r, track.Path, ContentTypeForFormat(track.Format))
+	_, contentType := TrackSuffixAndContentType(track.Format, track.Path)
+	h.serveFile(w, r, track.Path, contentType)
 }
 
 func (h *Handler) serveFile(w http.ResponseWriter, r *http.Request, sourcePath, contentType string) {
