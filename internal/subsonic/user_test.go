@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -184,14 +185,18 @@ func TestGetOpenSubsonicExtensionsHandler(t *testing.T) {
 	for _, extension := range payload.SubsonicResponse.OpenSubsonicExtensions {
 		extensions[extension.Name] = extension.Versions
 	}
-	for _, name := range []string{"songLyrics", "formPost", "indexBasedQueue"} {
+	for name, want := range map[string][]int{
+		"songLyrics":      {1, 2},
+		"formPost":        {1},
+		"indexBasedQueue": {1},
+	} {
 		versions, ok := extensions[name]
 		if !ok {
 			t.Errorf("missing %q extension", name)
 			continue
 		}
-		if len(versions) != 1 || versions[0] != 1 {
-			t.Errorf("%s versions = %v, want [1]", name, versions)
+		if !slices.Equal(versions, want) {
+			t.Errorf("%s versions = %v, want %v", name, versions, want)
 		}
 	}
 }

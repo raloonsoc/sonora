@@ -89,7 +89,7 @@ func (h *Handler) GetOpenSubsonicExtensionsHandler(w http.ResponseWriter, r *htt
 	encodeResponse(w, r, extensionsSubsonicResponse{
 		baseResponse: newBaseResponse(),
 		OpenSubsonicExtensions: []extensionItem{
-			{Name: "songLyrics", Versions: []int{1}},
+			{Name: "songLyrics", Versions: []int{1, 2}},
 			{Name: "formPost", Versions: []int{1}},
 			{Name: "indexBasedQueue", Versions: []int{1}},
 		},

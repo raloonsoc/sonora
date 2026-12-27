@@ -4,94 +4,98 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
 )
 
-func FetchFromLRCLIB(ctx context.Context, artist, track, album string, durationSeconds int) (string, error) {
-	u, err := url.Parse("https://lrclib.net/api/get")
-	if err != nil {
-		return "", err
-	}
+// durationToleranceSeconds matches the tolerance of LRCLIB's own /api/get.
+const durationToleranceSeconds = 2
 
-	q := u.Query()
-	q.Set("artist_name", artist)
-	q.Set("track_name", track)
-	q.Set("album_name", album)
-	q.Set("duration", strconv.Itoa(durationSeconds))
-	u.RawQuery = q.Encode()
+var lrclibURL = "https://lrclib.net"
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return "", err
-	}
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode == http.StatusNotFound {
-		return "", nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("lyrics: lrclib returned status %d", resp.StatusCode)
-	}
-
-	var result struct {
-		SyncedLyrics string `json:"syncedLyrics"`
-	}
-
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return "", err
-	}
-
-	return result.SyncedLyrics, nil
+type lrclibRecord struct {
+	Duration     float64 `json:"duration"`
+	SyncedLyrics string  `json:"syncedLyrics"`
+	Lyricsfile   string  `json:"lyricsfile"`
+	HasWordSync  bool    `json:"hasWordSync"`
 }
 
-func SearchLRCLIB(ctx context.Context, artist, track string) (string, error) {
-	u, err := url.Parse("https://lrclib.net/api/search")
-	if err != nil {
-		return "", err
+// lines prefers the word times of the lyricsfile. The LRC version is always
+// good enough to show, so a lyricsfile that cannot be read is not an error.
+func (r lrclibRecord) lines() ([]Line, error) {
+	if r.HasWordSync {
+		if lines, err := parseLyricsfile(r.Lyricsfile); err == nil && len(lines) > 0 {
+			return lines, nil
+		}
 	}
+	return Parse(r.SyncedLyrics)
+}
 
-	q := u.Query()
-	q.Set("q", artist+" "+track)
-	u.RawQuery = q.Encode()
+func (r lrclibRecord) lasts(durationSeconds int) bool {
+	return math.Abs(r.Duration-float64(durationSeconds)) <= durationToleranceSeconds
+}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+func getLRCLIB(ctx context.Context, path string, query url.Values, result any) (found bool, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, lrclibURL+path+"?"+query.Encode(), nil)
 	if err != nil {
-		return "", err
+		return false, err
 	}
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return "", err
+		return false, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusNotFound {
-		return "", nil
+		return false, nil
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("lyrics: lrclib returned status %d", resp.StatusCode)
+		return false, fmt.Errorf("lyrics: lrclib returned status %d", resp.StatusCode)
+	}
+	return true, json.NewDecoder(resp.Body).Decode(result)
+}
+
+// fetchFromLRCLIB returns the best lyrics LRCLIB has. LRCLIB often keeps
+// several records per song and only some carry word times, so an exact match
+// without them is still compared against the search results.
+func fetchFromLRCLIB(ctx context.Context, artist, track, album string, durationSeconds int) ([]Line, error) {
+	var exact lrclibRecord
+	_, err := getLRCLIB(ctx, "/api/get", url.Values{
+		"artist_name": {artist},
+		"track_name":  {track},
+		"album_name":  {album},
+		"duration":    {strconv.Itoa(durationSeconds)},
+	}, &exact)
+	if err != nil {
+		return nil, err
+	}
+	if exact.HasWordSync {
+		return exact.lines()
 	}
 
-	var results []struct {
-		SyncedLyrics string `json:"syncedLyrics"`
+	var results []lrclibRecord
+	_, err = getLRCLIB(ctx, "/api/search", url.Values{"q": {artist + " " + track}}, &results)
+	if err != nil {
+		if exact.SyncedLyrics != "" {
+			return exact.lines()
+		}
+		return nil, err
 	}
-
-	if err := json.NewDecoder(resp.Body).Decode(&results); err != nil {
-		return "", err
-	}
-
-	for _, r := range results {
-		if r.SyncedLyrics != "" {
-			return r.SyncedLyrics, nil
+	for _, record := range results {
+		if record.HasWordSync && record.lasts(durationSeconds) {
+			return record.lines()
 		}
 	}
-
-	return "", nil
+	if exact.SyncedLyrics != "" {
+		return exact.lines()
+	}
+	for _, record := range results {
+		if record.SyncedLyrics != "" {
+			return Parse(record.SyncedLyrics)
+		}
+	}
+	return nil, nil
 }

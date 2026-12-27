@@ -56,7 +56,7 @@ It is written in Go and ships as a single static binary, backed by PostgreSQL. N
 
 ### Everything a client expects
 
-- **Synced lyrics** from local `.lrc` files, with an optional [LRCLIB] fallback.
+- **Synced lyrics** from local `.lrc` files, with an optional [LRCLIB] fallback and word-by-word timing when the source has it.
 - **Playlists**, **favorites** and **scrobbling**.
 - **XML and JSON** responses, and every endpoint served both bare and with the legacy `.view` suffix.
 - **GET and POST** parameters, including OpenSubsonic `formPost` (`application/x-www-form-urlencoded`).
@@ -231,6 +231,8 @@ AAC is wrapped in fragmented MP4 instead of raw ADTS because Safari, macOS and i
 ### Lyrics
 
 Local `.lrc` files next to the audio become OpenSubsonic `structuredLyrics` with millisecond timestamps. Without one, Sonora asks [LRCLIB], first for an exact match and then with a fuzzy search.
+
+Word times are kept when the source has them: Enhanced LRC tags (`<mm:ss.xx>`) in a local file, or a word-synced LRCLIB record whose length matches the track. Clients get them through version 2 of the `songLyrics` extension by sending `enhanced=true`; other clients keep getting the same line-by-line lyrics.
 
 ### Authentication
 
