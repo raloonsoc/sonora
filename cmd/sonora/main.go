@@ -71,6 +71,7 @@ func main() {
 	scanStatus := ingest.NewScanStatus()
 	scanTrigger := make(chan struct{}, 1)
 	subsonicHandler := &subsonic.Handler{
+		DB:                   pool,
 		Queries:              queries,
 		LyricsLRCLIBFallback: cfg.LyricsLRCLIBFallback,
 		JWTSecret:            cfg.JWTSecret,

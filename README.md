@@ -58,6 +58,7 @@ It is written in Go and ships as a single static binary, backed by PostgreSQL. N
 
 - **Synced lyrics** from local `.lrc` files, with an optional [LRCLIB] fallback and word-by-word timing when the source has it.
 - **Playlists**, **favorites** and **scrobbling**.
+- **Per-user play history** recorded from scrobbles for future listening stats.
 - **XML and JSON** responses, and every endpoint served both bare and with the legacy `.view` suffix.
 - **GET and POST** parameters, including OpenSubsonic `formPost` (`application/x-www-form-urlencoded`).
 - **Subsonic authentication** with token or password credentials, with passwords stored as bcrypt plus an AES-256-GCM encrypted copy.
