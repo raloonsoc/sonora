@@ -22,7 +22,7 @@ type directoryElement struct {
 	Starred    *time.Time `json:"starred,omitempty" xml:"starred,attr,omitempty"`
 	UserRating int        `json:"userRating,omitempty" xml:"userRating,attr,omitempty"`
 	PlayCount  int        `json:"playCount,omitempty" xml:"playCount,attr,omitempty"`
-	Child      []any      `json:"child" xml:"child"`
+	Child      []any      `json:"child,omitempty" xml:"child"`
 }
 
 // GetMusicDirectoryHandler emulates Subsonic's folder tree over the ID3

@@ -20,7 +20,7 @@ type sharesSubsonicResponse struct {
 }
 
 type sharesElement struct {
-	Share []shareEntry `json:"share" xml:"share"`
+	Share []shareEntry `json:"share,omitempty" xml:"share"`
 }
 
 type shareEntry struct {
@@ -32,7 +32,7 @@ type shareEntry struct {
 	Expires     *time.Time  `json:"expires,omitempty" xml:"expires,attr,omitempty"`
 	LastVisited *time.Time  `json:"lastVisited,omitempty" xml:"lastVisited,attr,omitempty"`
 	VisitCount  int         `json:"visitCount" xml:"visitCount,attr"`
-	Entry       []songEntry `json:"entry" xml:"entry"`
+	Entry       []songEntry `json:"entry,omitempty" xml:"entry"`
 }
 
 // baseURL returns the externally visible origin, preferring the configured

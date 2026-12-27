@@ -23,7 +23,7 @@ type playQueueEntry struct {
 	Username  string      `json:"username" xml:"username,attr"`
 	Changed   time.Time   `json:"changed" xml:"changed,attr"`
 	ChangedBy string      `json:"changedBy" xml:"changedBy,attr"`
-	Entry     []songEntry `json:"entry" xml:"entry"`
+	Entry     []songEntry `json:"entry,omitempty" xml:"entry"`
 }
 
 type playQueueByIndexSubsonicResponse struct {
@@ -37,7 +37,7 @@ type playQueueByIndexEntry struct {
 	Username     string      `json:"username" xml:"username,attr"`
 	Changed      time.Time   `json:"changed" xml:"changed,attr"`
 	ChangedBy    string      `json:"changedBy" xml:"changedBy,attr"`
-	Entry        []songEntry `json:"entry" xml:"entry"`
+	Entry        []songEntry `json:"entry,omitempty" xml:"entry"`
 }
 
 func (h *Handler) GetPlayQueueHandler(w http.ResponseWriter, r *http.Request) {

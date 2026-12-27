@@ -18,9 +18,9 @@ type starred2SubsonicResponse struct {
 }
 
 type starred2Element struct {
-	Artist []artistEntry `json:"artist" xml:"artist"`
-	Album  []albumEntry  `json:"album" xml:"album"`
-	Song   []songEntry   `json:"song" xml:"song"`
+	Artist []artistEntry `json:"artist,omitempty" xml:"artist"`
+	Album  []albumEntry  `json:"album,omitempty" xml:"album"`
+	Song   []songEntry   `json:"song,omitempty" xml:"song"`
 }
 
 type starredSubsonicResponse struct {
@@ -29,9 +29,9 @@ type starredSubsonicResponse struct {
 }
 
 type starredElement struct {
-	Artist []artistEntry `json:"artist" xml:"artist"`
-	Album  []legacyChild `json:"album" xml:"album"`
-	Song   []songEntry   `json:"song" xml:"song"`
+	Artist []artistEntry `json:"artist,omitempty" xml:"artist"`
+	Album  []legacyChild `json:"album,omitempty" xml:"album"`
+	Song   []songEntry   `json:"song,omitempty" xml:"song"`
 }
 
 type starredRows struct {
@@ -182,10 +182,20 @@ func (h *Handler) GetStarred2Handler(w http.ResponseWriter, r *http.Request) {
 		}))
 	}
 
+	artistIDs := make([]pgtype.UUID, len(rows.artists))
+	for i, a := range rows.artists {
+		artistIDs[i] = a.ID
+	}
+	albumCounts, err := h.albumCountsByArtistIDs(r.Context(), artistIDs)
+	if err != nil {
+		writeError(w, r, rest.CodeGeneric, "internal error")
+		return
+	}
+
 	artists := make([]artistEntry, 0, len(rows.artists))
 	for _, a := range rows.artists {
 		artists = append(artists, newArtistEntry(
-			a.ID, a.Name, a.ImageUrl, 0, &a.StarredAt.Time, ratingFor(artistRatings, a.ID.String()),
+			a.ID, a.Name, a.ImageUrl, albumCounts[a.ID.String()], &a.StarredAt.Time, ratingFor(artistRatings, a.ID.String()),
 		))
 	}
 
@@ -254,10 +264,20 @@ func (h *Handler) GetStarredHandler(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	artistIDs := make([]pgtype.UUID, len(rows.artists))
+	for i, a := range rows.artists {
+		artistIDs[i] = a.ID
+	}
+	albumCounts, err := h.albumCountsByArtistIDs(r.Context(), artistIDs)
+	if err != nil {
+		writeError(w, r, rest.CodeGeneric, "internal error")
+		return
+	}
+
 	artists := make([]artistEntry, 0, len(rows.artists))
 	for _, a := range rows.artists {
 		artists = append(artists, newArtistEntry(
-			a.ID, a.Name, a.ImageUrl, 0, &a.StarredAt.Time, ratingFor(artistRatings, a.ID.String()),
+			a.ID, a.Name, a.ImageUrl, albumCounts[a.ID.String()], &a.StarredAt.Time, ratingFor(artistRatings, a.ID.String()),
 		))
 	}
 
