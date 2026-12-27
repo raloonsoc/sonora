@@ -1,6 +1,9 @@
 package ingest
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 func TestTrackFromProbe(t *testing.T) {
 	output, err := probeFile("testdata/test.flac")
@@ -61,5 +64,38 @@ func TestTrackFromProbe_NoAudioStream(t *testing.T) {
 	_, err := trackFromProbe("fake.mp4", output)
 	if err == nil {
 		t.Fatal("expected error for missing audio stream, got nil")
+	}
+}
+
+func TestTrackFromProbe_VideoStreamRejected(t *testing.T) {
+	output := ffprobeOutput{
+		Format: ffprobeFormat{Duration: "1.0"},
+		Streams: []ffprobeStream{
+			{CodecType: "video", CodecName: "h264", Disposition: ffprobeDisposition{AttachedPic: 0}},
+			{CodecType: "audio", CodecName: "aac"},
+		},
+	}
+
+	_, err := trackFromProbe("movie.mp4", output)
+	if !errors.Is(err, ErrVideoFile) {
+		t.Fatalf("err = %v, want ErrVideoFile", err)
+	}
+}
+
+func TestTrackFromProbe_AttachedCoverArtAccepted(t *testing.T) {
+	output := ffprobeOutput{
+		Format: ffprobeFormat{Duration: "1.0", Tags: map[string]string{"title": "Spatial"}},
+		Streams: []ffprobeStream{
+			{CodecType: "audio", CodecName: "eac3", Channels: 6},
+			{CodecType: "video", CodecName: "mjpeg", Disposition: ffprobeDisposition{AttachedPic: 1}},
+		},
+	}
+
+	track, err := trackFromProbe("spatial.mp4", output)
+	if err != nil {
+		t.Fatalf("unexpected error for audio with attached_pic: %v", err)
+	}
+	if track.Format != "eac3" {
+		t.Errorf("Format = %q, want eac3", track.Format)
 	}
 }

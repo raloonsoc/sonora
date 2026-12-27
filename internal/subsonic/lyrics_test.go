@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/raloonsoc/sonora/internal/lyrics"
 	"github.com/raloonsoc/sonora/internal/rest"
 )
 
@@ -206,4 +207,61 @@ func TestLegacyLyricsHandler_MissingTitle(t *testing.T) {
 	h.LegacyLyricsHandler(rec, req)
 
 	assertErrorResponse(t, rec, rest.CodeMissingParameter)
+}
+
+func TestLyricsHandler_WordTimesOnlyWhenEnhanced(t *testing.T) {
+	queries := testQueries(t)
+	seedUser(t, queries, "alice", "pw")
+	h := &Handler{Queries: queries, LyricsLRCLIBFallback: false}
+	trackID := seedTrackWithLRC(t, h, "Word Song", "Artist",
+		"[00:01.00]<00:01.00>Ñu <00:01.50>sides<00:02.25>\n[00:05.00]Plain line\n")
+
+	const plain = `[{"lang":"und","synced":true,"line":[{"start":1000,"value":"Ñu sides"},{"start":5000,"value":"Plain line"}]}]`
+	const enhanced = `[{"kind":"main","lang":"und","synced":true,"line":[{"start":1000,"value":"Ñu sides"},{"start":5000,"value":"Plain line"}],` +
+		`"cueLine":[{"index":0,"start":1000,"end":2250,"value":"Ñu sides","cue":[` +
+		`{"start":1000,"end":1500,"byteStart":0,"byteEnd":2,"value":"Ñu"},` +
+		`{"start":1500,"end":2250,"byteStart":4,"byteEnd":8,"value":"sides"}]}]}]`
+
+	for query, want := range map[string]string{"": plain, "&enhanced=false": plain, "&enhanced=true": enhanced} {
+		req := httptest.NewRequest(http.MethodGet, "/rest/getLyricsBySongId?u=alice&id="+trackID+"&f=json"+query, nil)
+		rec := httptest.NewRecorder()
+		h.LyricsHandler(rec, req)
+
+		var payload struct {
+			SubsonicResponse struct {
+				LyricsList struct {
+					StructuredLyrics json.RawMessage `json:"structuredLyrics"`
+				} `json:"lyricsList"`
+			} `json:"subsonic-response"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("decoding JSON response: %v\nbody: %s", err, rec.Body.String())
+		}
+		if got := string(payload.SubsonicResponse.LyricsList.StructuredLyrics); got != want {
+			t.Errorf("query %q:\n got %s\nwant %s", query, got, want)
+		}
+	}
+}
+
+func TestNewStructuredLyricsOmitsPartialCueEnds(t *testing.T) {
+	first, line := 1500, 3000
+	got := newStructuredLyrics([]lyrics.Line{{
+		TimestampMs: 1000,
+		EndMs:       &line,
+		Text:        "Both sides",
+		Words: []lyrics.Word{
+			{StartMs: 1000, EndMs: &first, Start: 0, End: 4},
+			{StartMs: 1500, Start: 5, End: 10},
+		},
+	}}, true)
+
+	cues := got.CueLine[0]
+	if cues.End == nil || *cues.End != line {
+		t.Errorf("cueLine end = %v, want %d", cues.End, line)
+	}
+	for _, cue := range cues.Cue {
+		if cue.End != nil {
+			t.Errorf("cue %q has end %d, want none", cue.Value, *cue.End)
+		}
+	}
 }

@@ -22,6 +22,7 @@ type entryAnnotations struct {
 // entries, so every endpoint exposes the same fields. album and artist are
 // optional context for callers that only have the track row.
 func newSongEntry(track sqlc.Track, album sqlc.Album, artist sqlc.Artist, artistRefs []artistID3Ref, displayArtist string, annotations entryAnnotations) songEntry {
+	suffix, contentType := streaming.TrackSuffixAndContentType(track.Format, track.Path)
 	entry := songEntry{
 		ID:           track.ID.String(),
 		Title:        track.Title,
@@ -29,8 +30,8 @@ func newSongEntry(track sqlc.Track, album sqlc.Album, artist sqlc.Artist, artist
 		Type:         "music",
 		Track:        int(track.TrackNumber),
 		Duration:     int(track.DurationSeconds),
-		Suffix:       track.Format,
-		ContentType:  streaming.ContentTypeForFormat(track.Format),
+		Suffix:       suffix,
+		ContentType:  contentType,
 		Genre:        track.Genre,
 		DiscNumber:   int(track.DiscNumber),
 		BitDepth:     int(track.BitDepth),

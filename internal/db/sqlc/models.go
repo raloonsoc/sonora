@@ -49,6 +49,21 @@ type InternetRadioStation struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 
+type PlayEvent struct {
+	ID              pgtype.UUID        `json:"id"`
+	UserID          pgtype.UUID        `json:"user_id"`
+	TrackID         pgtype.UUID        `json:"track_id"`
+	Title           string             `json:"title"`
+	ArtistName      string             `json:"artist_name"`
+	AlbumName       string             `json:"album_name"`
+	AlbumArtistName string             `json:"album_artist_name"`
+	Genre           pgtype.Text        `json:"genre"`
+	DurationSeconds int32              `json:"duration_seconds"`
+	PlayedAt        pgtype.Timestamptz `json:"played_at"`
+	Client          pgtype.Text        `json:"client"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+}
+
 type PlayQueue struct {
 	UserID         pgtype.UUID        `json:"user_id"`
 	CurrentTrackID pgtype.UUID        `json:"current_track_id"`

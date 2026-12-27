@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -114,6 +115,70 @@ func effectiveBitrateKbps(format TranscodeFormat, maxBitRate int) int {
 	return capKbps
 }
 
+func surroundBitrateKbps(channels, quad, ch51, ch71 int) int {
+	switch {
+	case channels <= 4:
+		return quad
+	case channels <= 6:
+		return ch51
+	default:
+		return ch71
+	}
+}
+
+// surroundLayoutFilter forces a fixed target layout per channel count.
+// libopus mapping_family 1 rejects side layouts (such as 5.1(side) from
+// AC-3/E-AC-3) and >8 channels, and native aac rejects >8 channels. Letting
+// aformat pick the "nearest" layout from a list is not stable across ffmpeg
+// releases (6.1 turned 5.0(side) into 6.1 and 10 channels into 5.0), so the
+// target depends only on the channel count.
+func surroundLayoutFilter(channels int) string {
+	layout := "7.1"
+	switch channels {
+	case 3:
+		layout = "3.0"
+	case 4:
+		layout = "quad"
+	case 5:
+		layout = "5.0"
+	case 6:
+		layout = "5.1"
+	case 7:
+		layout = "6.1"
+	}
+	return "aformat=channel_layouts=" + layout
+}
+
+// withChannels adapts the format for a source with the given channel count.
+// Mono, stereo and unknown (<= 2) counts leave the format unchanged so
+// existing cache keys remain valid.
+func (f TranscodeFormat) withChannels(channels int) TranscodeFormat {
+	if channels <= 2 {
+		return f
+	}
+	switch f.Codec {
+	case "libopus":
+		// Surround needs more headroom than stereo (~43-48 kbps/ch with
+		// coupled streams and a narrow LFE band); mapping_family 1 keeps
+		// standard surround channel layouts intact in Ogg Opus.
+		f.Bitrate = strconv.Itoa(surroundBitrateKbps(channels, 192, 256, 384)) + "k"
+		f.CodecArgs = append(slices.Clone(f.CodecArgs), "-mapping_family", "1", "-af", surroundLayoutFilter(channels))
+	case "aac":
+		// AAC needs ~64 kbps/ch for surround transparency. Native aac handles
+		// standard layouts up to 8 channels directly; only >8-channel layouts
+		// (e.g. 5.1.4, 9.1.6) fail without remapping.
+		f.Bitrate = strconv.Itoa(surroundBitrateKbps(channels, 256, 384, 512)) + "k"
+		if channels > 8 {
+			f.CodecArgs = append(slices.Clone(f.CodecArgs), "-af", surroundLayoutFilter(channels))
+		}
+	case "libmp3lame":
+		// MP3 is limited to 2 channels; downmix explicitly rather than
+		// relying on ffmpeg's silent default.
+		f.CodecArgs = append(slices.Clone(f.CodecArgs), "-ac", "2")
+	}
+	return f
+}
+
 // withMaxBitRate returns the format limited to maxBitRate kbps (0 = no limit).
 func (f TranscodeFormat) withMaxBitRate(maxBitRate int) TranscodeFormat {
 	if maxBitRate <= 0 {
@@ -121,9 +186,15 @@ func (f TranscodeFormat) withMaxBitRate(maxBitRate int) TranscodeFormat {
 	}
 	f.Bitrate = strconv.Itoa(effectiveBitrateKbps(f, maxBitRate)) + "k"
 	if f.Codec == "libopus" {
-		// libopus' default VBR overshoots the target by 25% or more on tonal
-		// material, so even the 128k default can break a 160k client limit.
-		f.CodecArgs = []string{"-vbr", "constrained"}
+		if slices.Contains(f.CodecArgs, "-mapping_family") {
+			// Constrained VBR still overshoots tight caps on surround sources
+			// (e.g. 41 kbps at 32k), so capped surround uses hard CBR.
+			f.CodecArgs = append(slices.Clone(f.CodecArgs), "-vbr", "off")
+		} else {
+			// libopus' default VBR overshoots the target by 25% or more on tonal
+			// material, so even the 128k default can break a 160k client limit.
+			f.CodecArgs = append(slices.Clone(f.CodecArgs), "-vbr", "constrained")
+		}
 	}
 	return f
 }
@@ -179,7 +250,9 @@ func (f TranscodeFormat) ffmpegArgs() []string {
 // where CacheExists would mistake it for a valid cache entry.
 func Transcode(ctx context.Context, sourcePath, destPath string, format TranscodeFormat) error {
 	tmpPath := destPath + ".tmp"
-	args := append([]string{"-y", "-i", sourcePath}, format.ffmpegArgs()...)
+	// -map 0:a:0 keeps ingest and transcoding on the same first audio stream
+	// in multi-track containers without changing profile()/cache keys.
+	args := append([]string{"-y", "-i", sourcePath, "-map", "0:a:0"}, format.ffmpegArgs()...)
 	args = append(args, tmpPath)
 
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)

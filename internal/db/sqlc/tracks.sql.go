@@ -593,7 +593,7 @@ func (q *Queries) ListTracksForScan(ctx context.Context) ([]ListTracksForScanRow
 const scrobbleTrack = `-- name: ScrobbleTrack :exec
 UPDATE tracks
 SET play_count = play_count + 1,
-    last_played_at = COALESCE($1, NOW())
+    last_played_at = GREATEST(last_played_at, COALESCE($1, NOW()))
 WHERE id = $2
 `
 

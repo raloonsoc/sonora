@@ -25,19 +25,79 @@ var audioExtensions = map[string]bool{
 	".opus": true,
 	".ogg":  true,
 	".wav":  true,
+	".mka":  true,
+	".mp4":  true,
+}
+
+type skippedFile struct {
+	modTime int64
+	size    int64
 }
 
 // ScanStatus is the watcher state Subsonic clients poll through
 // getScanStatus. It is shared by the watcher goroutine and request handlers,
 // so every access is guarded by the mutex.
 type ScanStatus struct {
-	mu       sync.RWMutex
-	scanning bool
-	count    int
+	mu            sync.RWMutex
+	scanning      bool
+	count         int
+	skippedVideos map[string]skippedFile
 }
 
 func NewScanStatus() *ScanStatus {
 	return &ScanStatus{}
+}
+
+func (s *ScanStatus) MarkVideoSkipped(path string, modTime, size int64) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.skippedVideos == nil {
+		s.skippedVideos = make(map[string]skippedFile)
+	}
+	s.skippedVideos[path] = skippedFile{modTime: modTime, size: size}
+}
+
+func (s *ScanStatus) isVideoSkipped(path string, modTime, size int64) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	recorded, ok := s.skippedVideos[path]
+	if !ok {
+		return false
+	}
+	if recorded.modTime == modTime && recorded.size == size {
+		return true
+	}
+	delete(s.skippedVideos, path)
+	return false
+}
+
+func (s *ScanStatus) hasSkippedVideo(path string) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.RLock()
+	_, ok := s.skippedVideos[path]
+	s.mu.RUnlock()
+	return ok
+}
+
+func (s *ScanStatus) pruneSkippedVideos(seen map[string]bool) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for p := range s.skippedVideos {
+		if !seen[p] {
+			delete(s.skippedVideos, p)
+		}
+	}
 }
 
 func (s *ScanStatus) Status() (scanning bool, count int) {
@@ -117,6 +177,7 @@ func scanLibrary(ctx context.Context, path string, queries *sqlc.Queries, proces
 	status.SetCount(0)
 	scanned := 0
 	seen := make(map[string]bool, len(paths))
+	seenWalked := make(map[string]bool)
 	if err := filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -126,6 +187,17 @@ func scanLibrary(ctx context.Context, path string, queries *sqlc.Queries, proces
 		}
 		if !audioExtensions[filepath.Ext(p)] {
 			return nil //not valid filetype
+		}
+		seenWalked[p] = true
+		if status.hasSkippedVideo(p) {
+			info, err := os.Stat(p)
+			if err != nil {
+				slog.Warn("ingest: statting skipped video file failed", "path", p, "error", err)
+				return nil
+			}
+			if status.isVideoSkipped(p, info.ModTime().UnixNano(), info.Size()) {
+				return nil
+			}
 		}
 		scanned++
 		seen[p] = true
@@ -170,6 +242,8 @@ func scanLibrary(ctx context.Context, path string, queries *sqlc.Queries, proces
 		slog.Error("ingest: walking library path failed", "path", path, "error", err)
 		return nil
 	}
+
+	status.pruneSkippedVideos(seenWalked)
 
 	if scanned == 0 {
 		// An empty library almost always means an unmounted or unreachable

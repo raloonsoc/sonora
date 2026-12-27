@@ -41,13 +41,14 @@ It is written in Go and ships as a single static binary, backed by PostgreSQL. N
 
 - **Bit-perfect passthrough** for FLAC and original files up to 48 kHz.
 - **On-demand transcoding** for hi-res sources (> 48 kHz) or when the client sets `maxBitRate` below the source bitrate: Opus 128k by default, AAC 192k in fragmented MP4, or MP3 192k (capped to `maxBitRate`, minimum 32k).
+- **Multichannel and spatial audio** passed through untouched when possible (the only way Atmos object metadata is preserved). When transcoding is required, up to 7.1 is kept where the codec supports the layout and otherwise remapped to the nearest supported layout (the target layout depends only on the channel count, e.g. 5.1(side) becomes 5.1 and anything above 8 channels becomes 7.1; MP3 is always stereo). Re-encoding drops Atmos object metadata, and spatial rendering (head tracking, binaural) is done by the client or OS.
 - **Seeking and resuming** through HTTP Range requests on every stream.
 - **ReplayGain analysis** (EBU R128) at ingest time.
 
 ### A library that organizes itself
 
 - **Polling watcher** that picks up new files on a configurable interval and behaves the same natively or inside a container.
-- **Metadata** read with `ffprobe` from `.flac`, `.mp3`, `.m4a`, `.aac`, `.opus`, `.ogg` and `.wav`.
+- **Metadata** read with `ffprobe` from `.flac`, `.mp3`, `.m4a`, `.aac`, `.opus`, `.ogg`, `.wav`, `.mka` and audio-only `.mp4`.
 - **Cover art** from embedded pictures, with iTunes and Deezer search as a fallback. A search result is only used when its title matches and its artist matches (or it is the only artist with an album of that title), so a fuzzy hit never becomes the wrong cover.
 - **Artist photos** from Deezer's public search, looked up in the background and served as OpenSubsonic `artistImageUrl`.
 - **External metadata** such as similar artists and songs, top songs and album art from Deezer, with local-only fallbacks.
@@ -56,8 +57,9 @@ It is written in Go and ships as a single static binary, backed by PostgreSQL. N
 
 ### Everything a client expects
 
-- **Synced lyrics** from local `.lrc` files, with an optional [LRCLIB] fallback.
+- **Synced lyrics** from local `.lrc` files, with an optional [LRCLIB] fallback and word-by-word timing when the source has it.
 - **Playlists**, **favorites** and **scrobbling**.
+- **Per-user play history** recorded from scrobbles for future listening stats.
 - **XML and JSON** responses, and every endpoint served both bare and with the legacy `.view` suffix.
 - **GET and POST** parameters, including OpenSubsonic `formPost` (`application/x-www-form-urlencoded`).
 - **Subsonic authentication** with token or password credentials, with passwords stored as bcrypt plus an AES-256-GCM encrypted copy.
@@ -231,6 +233,8 @@ AAC is wrapped in fragmented MP4 instead of raw ADTS because Safari, macOS and i
 ### Lyrics
 
 Local `.lrc` files next to the audio become OpenSubsonic `structuredLyrics` with millisecond timestamps. Without one, Sonora asks [LRCLIB], first for an exact match and then with a fuzzy search.
+
+Word times are kept when the source has them: Enhanced LRC tags (`<mm:ss.xx>`) in a local file, or a word-synced LRCLIB record whose length matches the track. Clients get them through version 2 of the `songLyrics` extension by sending `enhanced=true`; other clients keep getting the same line-by-line lyrics.
 
 ### Authentication
 
