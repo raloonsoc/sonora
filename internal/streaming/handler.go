@@ -3,8 +3,10 @@ package streaming
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -45,18 +47,19 @@ func (h *Handler) StreamHandler(w http.ResponseWriter, r *http.Request) {
 		h.OnStreamStart(r, track)
 	}
 
-	// format=raw (OpenSubsonic 1.9.0+) explicitly disables transcoding,
-	// same as when the source is already within the passthrough range.
 	requestedFormat := rest.Param(r, "format")
-	raw := strings.EqualFold(strings.TrimSpace(requestedFormat), "raw")
-	needsTranscode := track.SampleRate > 48000 && !raw
+	maxBitRate := parseMaxBitRate(rest.Param(r, "maxBitRate"))
+	needsTranscode, format := shouldTranscode(track, requestedFormat, maxBitRate)
 
 	sourcePath := track.Path
 	contentType := ContentTypeForFormat(track.Format)
 
 	if needsTranscode {
-		format := ResolveFormat(requestedFormat)
-		cachePath := CachePath(h.TranscodeCacheDir, track.ID.String(), format)
+		cacheKey := track.ID.String()
+		if info, err := os.Stat(track.Path); err == nil {
+			cacheKey = fmt.Sprintf("%s-%d-%d", track.ID.String(), info.ModTime().UnixNano(), info.Size())
+		}
+		cachePath := CachePath(h.TranscodeCacheDir, cacheKey, format)
 		if err := h.ensureTranscoded(r.Context(), track.Path, cachePath, format); err != nil {
 			if r.Context().Err() == nil {
 				rest.WriteError(w, r, rest.CodeGeneric, "transcode failed")
@@ -68,6 +71,56 @@ func (h *Handler) StreamHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.serveFile(w, r, sourcePath, contentType)
+}
+
+func parseMaxBitRate(raw string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n
+}
+
+// sourceBitrateBps returns the track's bitrate in bits per second.
+// tracks.bit_rate stores raw ffprobe format.bit_rate (bps), while the
+// OpenSubsonic maxBitRate parameter is in kbps.
+func sourceBitrateBps(track sqlc.Track) int64 {
+	if track.BitRate > 0 {
+		return int64(track.BitRate)
+	}
+	if track.SizeBytes > 0 && track.DurationSeconds > 0 {
+		return track.SizeBytes * 8 / int64(track.DurationSeconds)
+	}
+	return 0
+}
+
+func shouldTranscode(track sqlc.Track, requestedFormat string, maxBitRate int) (bool, TranscodeFormat) {
+	// format=raw (OpenSubsonic 1.9.0+) explicitly disables transcoding.
+	if strings.EqualFold(strings.TrimSpace(requestedFormat), "raw") {
+		return false, TranscodeFormat{}
+	}
+	if track.SampleRate <= 48000 && !exceedsMaxBitRate(track, maxBitRate) {
+		return false, TranscodeFormat{}
+	}
+	return true, ResolveFormat(requestedFormat).withMaxBitRate(maxBitRate)
+}
+
+// exceedsMaxBitRate compares the source with the client's limit, not with the
+// target format's default bitrate: a 160 kbps file is fine under a 256 kbps
+// limit even though Opus would be encoded at 128. The limit is floored like
+// the encoder's, so a source below the floor is never re-encoded upwards.
+func exceedsMaxBitRate(track sqlc.Track, maxBitRate int) bool {
+	if maxBitRate <= 0 {
+		return false
+	}
+	source := sourceBitrateBps(track)
+	// Unknown bitrate: the original can't be proven to meet the limit.
+	if source == 0 {
+		return true
+	}
+	// Whole kbps, the parameter's own precision, because container
+	// overhead makes a 128 kbps CBR file probe as e.g. 128216 bps.
+	return source/1000 > int64(max(maxBitRate, minTranscodeBitrateKbps))
 }
 
 // DownloadHandler serves the original file with the same Range support as

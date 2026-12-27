@@ -17,6 +17,7 @@ import (
 // here so the cache key can be derived from it.
 type TranscodeFormat struct {
 	Codec         string
+	CodecArgs     []string
 	Bitrate       string
 	SampleRate    int
 	Container     string // -f is explicit because ffmpeg writes to "<dest>.tmp" and can't infer the container from the extension.
@@ -70,6 +71,63 @@ var transcodeFormats = map[string]TranscodeFormat{
 	"mp3":  formatMP3,
 }
 
+// minTranscodeBitrateKbps prevents absurdly low client caps from producing
+// unplayable audio or re-encoding low-bitrate sources upwards.
+const minTranscodeBitrateKbps = 32
+
+// mp3CBRBitrates lists MPEG-1 Layer III CBR rates up to formatMP3's default.
+// LAME rounds unsupported rates to the nearest entry, which can exceed the cap.
+var mp3CBRBitrates = []int{32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192}
+
+func parseBitrateKbps(bitrate string) int {
+	n, err := strconv.Atoi(strings.TrimSuffix(strings.TrimSpace(bitrate), "k"))
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n
+}
+
+func roundDownMP3Bitrate(kbps int) int {
+	chosen := minTranscodeBitrateKbps
+	for _, rate := range mp3CBRBitrates {
+		if rate <= kbps {
+			chosen = rate
+		} else {
+			break
+		}
+	}
+	return chosen
+}
+
+func effectiveBitrateKbps(format TranscodeFormat, maxBitRate int) int {
+	def := parseBitrateKbps(format.Bitrate)
+	if maxBitRate <= 0 {
+		return def
+	}
+	capKbps := min(def, maxBitRate)
+	if capKbps < minTranscodeBitrateKbps {
+		capKbps = minTranscodeBitrateKbps
+	}
+	if format.Codec == "libmp3lame" {
+		capKbps = roundDownMP3Bitrate(capKbps)
+	}
+	return capKbps
+}
+
+// withMaxBitRate returns the format limited to maxBitRate kbps (0 = no limit).
+func (f TranscodeFormat) withMaxBitRate(maxBitRate int) TranscodeFormat {
+	if maxBitRate <= 0 {
+		return f
+	}
+	f.Bitrate = strconv.Itoa(effectiveBitrateKbps(f, maxBitRate)) + "k"
+	if f.Codec == "libopus" {
+		// libopus' default VBR overshoots the target by 25% or more on tonal
+		// material, so even the 128k default can break a 160k client limit.
+		f.CodecArgs = []string{"-vbr", "constrained"}
+	}
+	return f
+}
+
 // ResolveFormat maps an OpenSubsonic "format" query param to a supported
 // TranscodeFormat, defaulting to Opus when requested is empty or not one
 // Sonora knows how to produce.
@@ -81,13 +139,18 @@ func ResolveFormat(requested string) TranscodeFormat {
 }
 
 func (f TranscodeFormat) profile() string {
-	return strings.Join([]string{
+	parts := []string{
 		f.Codec,
 		f.Bitrate,
 		strconv.Itoa(f.SampleRate),
 		f.Container,
 		strings.Join(f.ContainerArgs, " "),
-	}, "|")
+	}
+	// Appended only when set, so existing cache entries keep their key.
+	if len(f.CodecArgs) > 0 {
+		parts = append(parts, strings.Join(f.CodecArgs, " "))
+	}
+	return strings.Join(parts, "|")
 }
 
 // cacheKey is a short digest of the encoding profile. Cache files are keyed
@@ -106,6 +169,7 @@ func (f TranscodeFormat) ffmpegArgs() []string {
 		"-ar", strconv.Itoa(f.SampleRate),
 		"-f", f.Container,
 	}
+	args = append(args, f.CodecArgs...)
 	return append(args, f.ContainerArgs...)
 }
 
