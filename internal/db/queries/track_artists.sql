@@ -2,6 +2,10 @@
 INSERT INTO track_artists (track_id, artist_id, position)
 VALUES ($1, $2, $3);
 
+-- name: DeleteTrackArtistsByTrack :exec
+DELETE FROM track_artists
+WHERE track_id = $1;
+
 -- name: ListArtistsByTrack :many
 SELECT artists.*
 FROM artists

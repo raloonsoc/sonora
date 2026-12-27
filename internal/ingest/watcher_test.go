@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/raloonsoc/sonora/internal/db/sqlc"
 )
 
@@ -238,5 +240,266 @@ func TestScanLibrary_KeepsTracksOutsideTheLibraryRoot(t *testing.T) {
 
 	if !trackPaths(t, queries)[outside] {
 		t.Error("a track outside the scanned library root was removed")
+	}
+}
+
+func testPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+
+	dbURL := os.Getenv("SONORA_TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("SONORA_TEST_DATABASE_URL not set, skipping test that needs postgres")
+	}
+
+	pool, err := pgxpool.New(t.Context(), dbURL)
+	if err != nil {
+		t.Fatalf("connecting to test database: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}
+
+func TestScanLibrary_DetectsModifiedFileAndPreservesTrackState(t *testing.T) {
+	pool := testPool(t)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, "TRUNCATE tracks, albums, artists, playlists, starred_items, users CASCADE"); err != nil {
+		t.Fatalf("truncating tables: %v", err)
+	}
+	queries := sqlc.New(pool)
+
+	root := t.TempDir()
+	coverDir := t.TempDir()
+	path := filepath.Join(root, "01.flac")
+	writeTaggedFLAC(t, path, map[string]string{
+		"title":  "Original Title",
+		"artist": "Test Artist",
+		"album":  "Test Album",
+		"genre":  "Rock",
+	})
+	if err := ProcessFile(ctx, path, queries, coverDir); err != nil {
+		t.Fatalf("initial ProcessFile: %v", err)
+	}
+
+	orig, err := queries.GetTrackByPath(ctx, path)
+	if err != nil {
+		t.Fatalf("GetTrackByPath: %v", err)
+	}
+	if err := queries.ScrobbleTrack(ctx, sqlc.ScrobbleTrackParams{ID: orig.ID}); err != nil {
+		t.Fatalf("ScrobbleTrack: %v", err)
+	}
+	user, err := queries.CreateUser(ctx, sqlc.CreateUserParams{
+		Username:                  "listener",
+		PasswordEncrypted:         []byte("hash"),
+		PasswordSubsonicEncrypted: []byte("enc"),
+	})
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	playlist, err := queries.CreatePlaylist(ctx, sqlc.CreatePlaylistParams{
+		Name:    "Favorites",
+		OwnerID: user.ID,
+	})
+	if err != nil {
+		t.Fatalf("CreatePlaylist: %v", err)
+	}
+	if _, err := queries.AddPlaylistTrack(ctx, sqlc.AddPlaylistTrackParams{
+		PlaylistID: playlist.ID,
+		TrackID:    orig.ID,
+		Position:   0,
+	}); err != nil {
+		t.Fatalf("AddPlaylistTrack: %v", err)
+	}
+	if err := queries.StarItem(ctx, sqlc.StarItemParams{
+		UserID:   user.ID,
+		ItemType: "track",
+		ItemID:   orig.ID,
+	}); err != nil {
+		t.Fatalf("StarItem: %v", err)
+	}
+
+	// Rewrite with updated tags and bump mtime explicitly without sleeping.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	writeTaggedFLAC(t, path, map[string]string{
+		"title":  "Updated Title",
+		"artist": "Test Artist",
+		"album":  "Test Album",
+		"genre":  "Jazz",
+	})
+	newTime := time.Now().Add(2 * time.Second)
+	if err := os.Chtimes(path, newTime, newTime); err != nil {
+		t.Fatal(err)
+	}
+
+	processed := make(chan string, 1)
+	if err := scanLibrary(ctx, root, queries, processed, nil); err != nil {
+		t.Fatalf("scanLibrary: %v", err)
+	}
+	select {
+	case got := <-processed:
+		if got != path {
+			t.Fatalf("processed path = %q, want %q", got, path)
+		}
+	default:
+		t.Fatal("expected modified file to be sent to processed")
+	}
+
+	if err := ProcessFile(ctx, path, queries, coverDir); err != nil {
+		t.Fatalf("re-ingest ProcessFile: %v", err)
+	}
+
+	updated, err := queries.GetTrackByPath(ctx, path)
+	if err != nil {
+		t.Fatalf("GetTrackByPath after re-ingest: %v", err)
+	}
+	if updated.ID != orig.ID {
+		t.Errorf("track ID changed: got %s, want %s", updated.ID, orig.ID)
+	}
+	if updated.Title != "Updated Title" {
+		t.Errorf("title = %q, want %q", updated.Title, "Updated Title")
+	}
+	if updated.Genre != "Jazz" {
+		t.Errorf("genre = %q, want %q", updated.Genre, "Jazz")
+	}
+	if updated.PlayCount != 1 {
+		t.Errorf("play_count = %d, want 1", updated.PlayCount)
+	}
+	if !updated.LastPlayedAt.Valid {
+		t.Error("last_played_at should be preserved")
+	}
+	plTracks, err := queries.ListPlaylistTracks(ctx, playlist.ID)
+	if err != nil {
+		t.Fatalf("ListPlaylistTracks: %v", err)
+	}
+	if len(plTracks) != 1 || plTracks[0].TrackID != orig.ID {
+		t.Errorf("playlist entry lost after re-ingest: %+v", plTracks)
+	}
+	if _, err := queries.GetStarredAt(ctx, sqlc.GetStarredAtParams{
+		UserID:   user.ID,
+		ItemType: "track",
+		ItemID:   orig.ID,
+	}); err != nil {
+		t.Errorf("star lost after re-ingest: %v", err)
+	}
+}
+
+func TestScanLibrary_SkipsUnchangedFile(t *testing.T) {
+	queries := testQueries(t)
+	root := t.TempDir()
+	path := filepath.Join(root, "01.flac")
+	ingestTaggedFile(t, queries, path, "Artist", "Album")
+
+	processed := make(chan string, 1)
+	if err := scanLibrary(t.Context(), root, queries, processed, nil); err != nil {
+		t.Fatalf("scanLibrary: %v", err)
+	}
+	select {
+	case got := <-processed:
+		t.Fatalf("unchanged file %q should not be resent", got)
+	default:
+	}
+}
+
+func TestScanLibrary_NullModTimeBaseline(t *testing.T) {
+	pool := testPool(t)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, "TRUNCATE tracks, albums, artists CASCADE"); err != nil {
+		t.Fatalf("truncating tables: %v", err)
+	}
+	queries := sqlc.New(pool)
+
+	root := t.TempDir()
+	path := filepath.Join(root, "01.flac")
+	ingestTaggedFile(t, queries, path, "Artist", "Album")
+
+	if _, err := pool.Exec(ctx, "UPDATE tracks SET file_mod_time = NULL WHERE path = $1", path); err != nil {
+		t.Fatalf("clearing file_mod_time: %v", err)
+	}
+
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	processed := make(chan string, 1)
+	if err := scanLibrary(ctx, root, queries, processed, nil); err != nil {
+		t.Fatalf("scanLibrary: %v", err)
+	}
+	select {
+	case got := <-processed:
+		t.Fatalf("baseline row with matching size %q should not be resent", got)
+	default:
+	}
+
+	tr, err := queries.GetTrackByPath(ctx, path)
+	if err != nil {
+		t.Fatalf("GetTrackByPath: %v", err)
+	}
+	if !tr.FileModTime.Valid || tr.FileModTime.Int64 != info.ModTime().UnixNano() {
+		t.Errorf("file_mod_time = %v, want %d", tr.FileModTime, info.ModTime().UnixNano())
+	}
+}
+
+func TestScanLibrary_NullModTimeDifferentSizeResends(t *testing.T) {
+	pool := testPool(t)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, "TRUNCATE tracks, albums, artists CASCADE"); err != nil {
+		t.Fatalf("truncating tables: %v", err)
+	}
+	queries := sqlc.New(pool)
+
+	root := t.TempDir()
+	path := filepath.Join(root, "01.flac")
+	ingestTaggedFile(t, queries, path, "Artist", "Album")
+
+	if _, err := pool.Exec(ctx, "UPDATE tracks SET file_mod_time = NULL, size_bytes = size_bytes + 1 WHERE path = $1", path); err != nil {
+		t.Fatalf("updating track row: %v", err)
+	}
+
+	processed := make(chan string, 1)
+	if err := scanLibrary(ctx, root, queries, processed, nil); err != nil {
+		t.Fatalf("scanLibrary: %v", err)
+	}
+	select {
+	case got := <-processed:
+		if got != path {
+			t.Fatalf("processed = %q, want %q", got, path)
+		}
+	default:
+		t.Fatal("expected NULL row with different size to be resent")
+	}
+}
+
+func TestScanLibrary_IncompleteIngestIsRetried(t *testing.T) {
+	queries := testQueries(t)
+	ctx := t.Context()
+	root := t.TempDir()
+	path := filepath.Join(root, "01.flac")
+	ingestTaggedFile(t, queries, path, "Artist", "Album")
+	// A file dated at the Unix epoch must not be mistaken for the marker.
+	epoch := time.Unix(0, 0)
+	if err := os.Chtimes(path, epoch, epoch); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := queries.SetTrackFileModTime(ctx, sqlc.SetTrackFileModTimeParams{
+		Path:        path,
+		FileModTime: pgtype.Int8{Int64: incompleteModTime, Valid: true},
+	}); err != nil {
+		t.Fatalf("setting incomplete marker: %v", err)
+	}
+
+	processed := make(chan string, 1)
+	if err := scanLibrary(ctx, root, queries, processed, nil); err != nil {
+		t.Fatalf("scanLibrary: %v", err)
+	}
+	select {
+	case got := <-processed:
+		if got != path {
+			t.Fatalf("processed = %q, want %q", got, path)
+		}
+	default:
+		t.Fatal("expected file with the incomplete marker to be retried")
 	}
 }

@@ -27,6 +27,12 @@ SELECT * FROM albums
 WHERE artist_id = $1
 ORDER BY release_year, title;
 
+-- name: CountAlbumsByArtistIDs :many
+SELECT artist_id, COUNT(*)::int AS album_count
+FROM albums
+WHERE artist_id = ANY($1::uuid[])
+GROUP BY artist_id;
+
 -- name: SearchAlbums :many
 SELECT DISTINCT albums.* FROM albums
 JOIN artists ON artists.id = albums.artist_id
@@ -65,6 +71,11 @@ LIMIT $1 OFFSET $2;
 -- name: UpdateAlbumCoverArt :exec
 UPDATE albums
 SET cover_art_path = $2
+WHERE id = $1;
+
+-- name: UpdateAlbumReleaseYear :exec
+UPDATE albums
+SET release_year = $2
 WHERE id = $1;
 
 -- name: CreateAlbum :one
@@ -208,6 +219,24 @@ WHERE albums.title = sqlc.arg(title)
        OR albums.release_year = sqlc.narg(release_year)::int)
 LIMIT 1;
 
+-- name: UpdateAlbumArtist :exec
+UPDATE albums
+SET artist_id = $2
+WHERE id = $1;
+
+-- name: MoveAlbumContents :exec
+WITH moved AS (
+    UPDATE tracks
+    SET album_id = sqlc.arg(to_album_id)
+    WHERE album_id = sqlc.arg(from_album_id)
+)
+UPDATE albums
+SET cover_art_path = CASE WHEN albums.cover_art_path = '' THEN source.cover_art_path ELSE albums.cover_art_path END,
+    release_year = COALESCE(albums.release_year, source.release_year)
+FROM albums AS source
+WHERE albums.id = sqlc.arg(to_album_id)
+  AND source.id = sqlc.arg(from_album_id);
+
 -- name: SetAlbumArtistToMostFrequent :exec
 UPDATE albums
 SET artist_id = (
@@ -224,6 +253,10 @@ WHERE albums.id = $1
 DELETE FROM albums
 WHERE albums.id = ANY(sqlc.arg(ids)::uuid[])
   AND NOT EXISTS (SELECT 1 FROM tracks WHERE tracks.album_id = albums.id);
+
+-- name: DeleteAllAlbumsWithoutTracks :exec
+DELETE FROM albums
+WHERE NOT EXISTS (SELECT 1 FROM tracks WHERE tracks.album_id = albums.id);
 
 -- name: ListAlbumTitlesByTrackArtist :many
 SELECT albums.title FROM albums

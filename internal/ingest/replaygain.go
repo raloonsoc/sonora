@@ -3,6 +3,7 @@ package ingest
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -42,6 +43,9 @@ func replayGainFromLoudnorm(result loudnormResult) (*float64, error) {
 	inputI, err := strconv.ParseFloat(result.InputI, 64)
 	if err != nil {
 		return nil, fmt.Errorf("ingest: parsing input_i: %w", err)
+	}
+	if math.IsNaN(inputI) || math.IsInf(inputI, 0) {
+		return nil, fmt.Errorf("ingest: non-finite input_i: %q", result.InputI)
 	}
 
 	const referenceLUFS = -18.0

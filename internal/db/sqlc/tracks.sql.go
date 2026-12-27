@@ -22,7 +22,7 @@ VALUES (
     $7, $8, $9, $10,
     $11, $12, $13, $14, $15, $16
 )
-RETURNING id, title, album_id, artist_id, genre, track_number, disc_number, duration_seconds, path, format, replay_gain_track_db, bit_depth, sample_rate, channels, play_count, last_played_at, bit_rate, size_bytes, fingerprint
+RETURNING id, title, album_id, artist_id, genre, track_number, disc_number, duration_seconds, path, format, replay_gain_track_db, bit_depth, sample_rate, channels, play_count, last_played_at, bit_rate, size_bytes, fingerprint, file_mod_time
 `
 
 type CreateTrackParams struct {
@@ -84,6 +84,7 @@ func (q *Queries) CreateTrack(ctx context.Context, arg CreateTrackParams) (Track
 		&i.BitRate,
 		&i.SizeBytes,
 		&i.Fingerprint,
+		&i.FileModTime,
 	)
 	return i, err
 }
@@ -99,9 +100,20 @@ func (q *Queries) DeleteTrack(ctx context.Context, id pgtype.UUID) error {
 }
 
 const deleteTrackByPath = `-- name: DeleteTrackByPath :one
-DELETE FROM tracks
-WHERE path = $1
-RETURNING album_id
+WITH deleted AS (
+    DELETE FROM tracks
+    WHERE path = $1
+    RETURNING id, album_id
+),
+bumped AS (
+    UPDATE playlists
+    SET updated_at = now()
+    WHERE id IN (
+        SELECT playlist_id FROM playlist_tracks
+        WHERE track_id IN (SELECT id FROM deleted)
+    )
+)
+SELECT album_id FROM deleted
 `
 
 func (q *Queries) DeleteTrackByPath(ctx context.Context, path string) (pgtype.UUID, error) {
@@ -111,8 +123,23 @@ func (q *Queries) DeleteTrackByPath(ctx context.Context, path string) (pgtype.UU
 	return album_id, err
 }
 
+const getMostFrequentAlbumTrackArtist = `-- name: GetMostFrequentAlbumTrackArtist :one
+SELECT artist_id FROM tracks
+WHERE album_id = $1
+GROUP BY artist_id
+ORDER BY COUNT(*) DESC, MIN(disc_number * 10000 + track_number)
+LIMIT 1
+`
+
+func (q *Queries) GetMostFrequentAlbumTrackArtist(ctx context.Context, albumID pgtype.UUID) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, getMostFrequentAlbumTrackArtist, albumID)
+	var artist_id pgtype.UUID
+	err := row.Scan(&artist_id)
+	return artist_id, err
+}
+
 const getTrack = `-- name: GetTrack :one
-SELECT id, title, album_id, artist_id, genre, track_number, disc_number, duration_seconds, path, format, replay_gain_track_db, bit_depth, sample_rate, channels, play_count, last_played_at, bit_rate, size_bytes, fingerprint FROM tracks
+SELECT id, title, album_id, artist_id, genre, track_number, disc_number, duration_seconds, path, format, replay_gain_track_db, bit_depth, sample_rate, channels, play_count, last_played_at, bit_rate, size_bytes, fingerprint, file_mod_time FROM tracks
 WHERE id = $1
 `
 
@@ -139,17 +166,25 @@ func (q *Queries) GetTrack(ctx context.Context, id pgtype.UUID) (Track, error) {
 		&i.BitRate,
 		&i.SizeBytes,
 		&i.Fingerprint,
+		&i.FileModTime,
 	)
 	return i, err
 }
 
 const getTrackByFingerprint = `-- name: GetTrackByFingerprint :one
-SELECT id, title, album_id, artist_id, genre, track_number, disc_number, duration_seconds, path, format, replay_gain_track_db, bit_depth, sample_rate, channels, play_count, last_played_at, bit_rate, size_bytes, fingerprint FROM tracks
-WHERE md5(fingerprint) = md5($1::text) AND fingerprint != ''
+SELECT id, title, album_id, artist_id, genre, track_number, disc_number, duration_seconds, path, format, replay_gain_track_db, bit_depth, sample_rate, channels, play_count, last_played_at, bit_rate, size_bytes, fingerprint, file_mod_time FROM tracks
+WHERE md5(fingerprint) = md5($1::text)
+  AND fingerprint != ''
+  AND path != $2::text
 `
 
-func (q *Queries) GetTrackByFingerprint(ctx context.Context, fingerprint string) (Track, error) {
-	row := q.db.QueryRow(ctx, getTrackByFingerprint, fingerprint)
+type GetTrackByFingerprintParams struct {
+	Fingerprint string `json:"fingerprint"`
+	ExcludePath string `json:"exclude_path"`
+}
+
+func (q *Queries) GetTrackByFingerprint(ctx context.Context, arg GetTrackByFingerprintParams) (Track, error) {
+	row := q.db.QueryRow(ctx, getTrackByFingerprint, arg.Fingerprint, arg.ExcludePath)
 	var i Track
 	err := row.Scan(
 		&i.ID,
@@ -171,12 +206,13 @@ func (q *Queries) GetTrackByFingerprint(ctx context.Context, fingerprint string)
 		&i.BitRate,
 		&i.SizeBytes,
 		&i.Fingerprint,
+		&i.FileModTime,
 	)
 	return i, err
 }
 
 const getTrackByPath = `-- name: GetTrackByPath :one
-SELECT id, title, album_id, artist_id, genre, track_number, disc_number, duration_seconds, path, format, replay_gain_track_db, bit_depth, sample_rate, channels, play_count, last_played_at, bit_rate, size_bytes, fingerprint FROM tracks
+SELECT id, title, album_id, artist_id, genre, track_number, disc_number, duration_seconds, path, format, replay_gain_track_db, bit_depth, sample_rate, channels, play_count, last_played_at, bit_rate, size_bytes, fingerprint, file_mod_time FROM tracks
 WHERE path = $1
 `
 
@@ -203,6 +239,7 @@ func (q *Queries) GetTrackByPath(ctx context.Context, path string) (Track, error
 		&i.BitRate,
 		&i.SizeBytes,
 		&i.Fingerprint,
+		&i.FileModTime,
 	)
 	return i, err
 }
@@ -242,7 +279,7 @@ func (q *Queries) ListGenres(ctx context.Context) ([]ListGenresRow, error) {
 }
 
 const listRandomTracks = `-- name: ListRandomTracks :many
-SELECT tracks.id, tracks.title, tracks.album_id, tracks.artist_id, tracks.genre, tracks.track_number, tracks.disc_number, tracks.duration_seconds, tracks.path, tracks.format, tracks.replay_gain_track_db, tracks.bit_depth, tracks.sample_rate, tracks.channels, tracks.play_count, tracks.last_played_at, tracks.bit_rate, tracks.size_bytes, tracks.fingerprint
+SELECT tracks.id, tracks.title, tracks.album_id, tracks.artist_id, tracks.genre, tracks.track_number, tracks.disc_number, tracks.duration_seconds, tracks.path, tracks.format, tracks.replay_gain_track_db, tracks.bit_depth, tracks.sample_rate, tracks.channels, tracks.play_count, tracks.last_played_at, tracks.bit_rate, tracks.size_bytes, tracks.fingerprint, tracks.file_mod_time
 FROM tracks
 JOIN albums ON albums.id = tracks.album_id
 WHERE ($2::text IS NULL OR tracks.genre = $2::text)
@@ -293,6 +330,7 @@ func (q *Queries) ListRandomTracks(ctx context.Context, arg ListRandomTracksPara
 			&i.BitRate,
 			&i.SizeBytes,
 			&i.Fingerprint,
+			&i.FileModTime,
 		); err != nil {
 			return nil, err
 		}
@@ -329,7 +367,7 @@ func (q *Queries) ListTrackPaths(ctx context.Context) ([]string, error) {
 }
 
 const listTracksByAlbum = `-- name: ListTracksByAlbum :many
-SELECT id, title, album_id, artist_id, genre, track_number, disc_number, duration_seconds, path, format, replay_gain_track_db, bit_depth, sample_rate, channels, play_count, last_played_at, bit_rate, size_bytes, fingerprint FROM tracks
+SELECT id, title, album_id, artist_id, genre, track_number, disc_number, duration_seconds, path, format, replay_gain_track_db, bit_depth, sample_rate, channels, play_count, last_played_at, bit_rate, size_bytes, fingerprint, file_mod_time FROM tracks
 WHERE album_id = $1
 ORDER BY disc_number, track_number
 `
@@ -363,6 +401,7 @@ func (q *Queries) ListTracksByAlbum(ctx context.Context, albumID pgtype.UUID) ([
 			&i.BitRate,
 			&i.SizeBytes,
 			&i.Fingerprint,
+			&i.FileModTime,
 		); err != nil {
 			return nil, err
 		}
@@ -375,7 +414,7 @@ func (q *Queries) ListTracksByAlbum(ctx context.Context, albumID pgtype.UUID) ([
 }
 
 const listTracksByArtist = `-- name: ListTracksByArtist :many
-SELECT id, title, album_id, artist_id, genre, track_number, disc_number, duration_seconds, path, format, replay_gain_track_db, bit_depth, sample_rate, channels, play_count, last_played_at, bit_rate, size_bytes, fingerprint FROM tracks
+SELECT id, title, album_id, artist_id, genre, track_number, disc_number, duration_seconds, path, format, replay_gain_track_db, bit_depth, sample_rate, channels, play_count, last_played_at, bit_rate, size_bytes, fingerprint, file_mod_time FROM tracks
 WHERE artist_id = $1
 ORDER BY title
 `
@@ -409,6 +448,7 @@ func (q *Queries) ListTracksByArtist(ctx context.Context, artistID pgtype.UUID) 
 			&i.BitRate,
 			&i.SizeBytes,
 			&i.Fingerprint,
+			&i.FileModTime,
 		); err != nil {
 			return nil, err
 		}
@@ -421,7 +461,7 @@ func (q *Queries) ListTracksByArtist(ctx context.Context, artistID pgtype.UUID) 
 }
 
 const listTracksByGenre = `-- name: ListTracksByGenre :many
-SELECT id, title, album_id, artist_id, genre, track_number, disc_number, duration_seconds, path, format, replay_gain_track_db, bit_depth, sample_rate, channels, play_count, last_played_at, bit_rate, size_bytes, fingerprint FROM tracks
+SELECT id, title, album_id, artist_id, genre, track_number, disc_number, duration_seconds, path, format, replay_gain_track_db, bit_depth, sample_rate, channels, play_count, last_played_at, bit_rate, size_bytes, fingerprint, file_mod_time FROM tracks
 WHERE genre = $1
 ORDER BY title
 LIMIT $2 OFFSET $3
@@ -462,6 +502,7 @@ func (q *Queries) ListTracksByGenre(ctx context.Context, arg ListTracksByGenrePa
 			&i.BitRate,
 			&i.SizeBytes,
 			&i.Fingerprint,
+			&i.FileModTime,
 		); err != nil {
 			return nil, err
 		}
@@ -474,7 +515,7 @@ func (q *Queries) ListTracksByGenre(ctx context.Context, arg ListTracksByGenrePa
 }
 
 const listTracksByIDs = `-- name: ListTracksByIDs :many
-SELECT id, title, album_id, artist_id, genre, track_number, disc_number, duration_seconds, path, format, replay_gain_track_db, bit_depth, sample_rate, channels, play_count, last_played_at, bit_rate, size_bytes, fingerprint FROM tracks
+SELECT id, title, album_id, artist_id, genre, track_number, disc_number, duration_seconds, path, format, replay_gain_track_db, bit_depth, sample_rate, channels, play_count, last_played_at, bit_rate, size_bytes, fingerprint, file_mod_time FROM tracks
 WHERE id = ANY($1::uuid[])
 `
 
@@ -507,7 +548,38 @@ func (q *Queries) ListTracksByIDs(ctx context.Context, dollar_1 []pgtype.UUID) (
 			&i.BitRate,
 			&i.SizeBytes,
 			&i.Fingerprint,
+			&i.FileModTime,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTracksForScan = `-- name: ListTracksForScan :many
+SELECT path, size_bytes, file_mod_time FROM tracks
+`
+
+type ListTracksForScanRow struct {
+	Path        string      `json:"path"`
+	SizeBytes   int64       `json:"size_bytes"`
+	FileModTime pgtype.Int8 `json:"file_mod_time"`
+}
+
+func (q *Queries) ListTracksForScan(ctx context.Context) ([]ListTracksForScanRow, error) {
+	rows, err := q.db.Query(ctx, listTracksForScan)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTracksForScanRow
+	for rows.Next() {
+		var i ListTracksForScanRow
+		if err := rows.Scan(&i.Path, &i.SizeBytes, &i.FileModTime); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -536,7 +608,7 @@ func (q *Queries) ScrobbleTrack(ctx context.Context, arg ScrobbleTrackParams) er
 }
 
 const searchTracks = `-- name: SearchTracks :many
-SELECT DISTINCT tracks.id, tracks.title, tracks.album_id, tracks.artist_id, tracks.genre, tracks.track_number, tracks.disc_number, tracks.duration_seconds, tracks.path, tracks.format, tracks.replay_gain_track_db, tracks.bit_depth, tracks.sample_rate, tracks.channels, tracks.play_count, tracks.last_played_at, tracks.bit_rate, tracks.size_bytes, tracks.fingerprint FROM tracks
+SELECT DISTINCT tracks.id, tracks.title, tracks.album_id, tracks.artist_id, tracks.genre, tracks.track_number, tracks.disc_number, tracks.duration_seconds, tracks.path, tracks.format, tracks.replay_gain_track_db, tracks.bit_depth, tracks.sample_rate, tracks.channels, tracks.play_count, tracks.last_played_at, tracks.bit_rate, tracks.size_bytes, tracks.fingerprint, tracks.file_mod_time FROM tracks
 JOIN albums ON albums.id = tracks.album_id
 LEFT JOIN track_artists ON track_artists.track_id = tracks.id
 LEFT JOIN artists ON artists.id = track_artists.artist_id
@@ -583,6 +655,7 @@ func (q *Queries) SearchTracks(ctx context.Context, arg SearchTracksParams) ([]T
 			&i.BitRate,
 			&i.SizeBytes,
 			&i.Fingerprint,
+			&i.FileModTime,
 		); err != nil {
 			return nil, err
 		}
@@ -595,7 +668,7 @@ func (q *Queries) SearchTracks(ctx context.Context, arg SearchTracksParams) ([]T
 }
 
 const searchTracksByTitle = `-- name: SearchTracksByTitle :many
-SELECT id, title, album_id, artist_id, genre, track_number, disc_number, duration_seconds, path, format, replay_gain_track_db, bit_depth, sample_rate, channels, play_count, last_played_at, bit_rate, size_bytes, fingerprint FROM tracks
+SELECT id, title, album_id, artist_id, genre, track_number, disc_number, duration_seconds, path, format, replay_gain_track_db, bit_depth, sample_rate, channels, play_count, last_played_at, bit_rate, size_bytes, fingerprint, file_mod_time FROM tracks
 WHERE title ILIKE '%' || $1::text || '%'
 ORDER BY title, id
 LIMIT $2
@@ -635,6 +708,7 @@ func (q *Queries) SearchTracksByTitle(ctx context.Context, arg SearchTracksByTit
 			&i.BitRate,
 			&i.SizeBytes,
 			&i.Fingerprint,
+			&i.FileModTime,
 		); err != nil {
 			return nil, err
 		}
@@ -644,4 +718,119 @@ func (q *Queries) SearchTracksByTitle(ctx context.Context, arg SearchTracksByTit
 		return nil, err
 	}
 	return items, nil
+}
+
+const setTrackFileModTime = `-- name: SetTrackFileModTime :exec
+UPDATE tracks
+SET file_mod_time = $2
+WHERE path = $1
+`
+
+type SetTrackFileModTimeParams struct {
+	Path        string      `json:"path"`
+	FileModTime pgtype.Int8 `json:"file_mod_time"`
+}
+
+func (q *Queries) SetTrackFileModTime(ctx context.Context, arg SetTrackFileModTimeParams) error {
+	_, err := q.db.Exec(ctx, setTrackFileModTime, arg.Path, arg.FileModTime)
+	return err
+}
+
+const upsertTrack = `-- name: UpsertTrack :one
+INSERT INTO tracks (
+    title, album_id, artist_id, genre, track_number, disc_number,
+    duration_seconds, path, format, replay_gain_track_db,
+    bit_depth, sample_rate, channels, bit_rate, size_bytes, fingerprint,
+    file_mod_time
+)
+VALUES (
+    $1, $2, $3, $4, $5, $6,
+    $7, $8, $9, $10,
+    $11, $12, $13, $14, $15, $16,
+    $17
+)
+ON CONFLICT (path) DO UPDATE SET
+    title = EXCLUDED.title,
+    album_id = EXCLUDED.album_id,
+    artist_id = EXCLUDED.artist_id,
+    genre = EXCLUDED.genre,
+    track_number = EXCLUDED.track_number,
+    disc_number = EXCLUDED.disc_number,
+    duration_seconds = EXCLUDED.duration_seconds,
+    format = EXCLUDED.format,
+    replay_gain_track_db = EXCLUDED.replay_gain_track_db,
+    bit_depth = EXCLUDED.bit_depth,
+    sample_rate = EXCLUDED.sample_rate,
+    channels = EXCLUDED.channels,
+    bit_rate = EXCLUDED.bit_rate,
+    size_bytes = EXCLUDED.size_bytes,
+    fingerprint = EXCLUDED.fingerprint,
+    file_mod_time = EXCLUDED.file_mod_time
+RETURNING id, title, album_id, artist_id, genre, track_number, disc_number, duration_seconds, path, format, replay_gain_track_db, bit_depth, sample_rate, channels, play_count, last_played_at, bit_rate, size_bytes, fingerprint, file_mod_time
+`
+
+type UpsertTrackParams struct {
+	Title             string        `json:"title"`
+	AlbumID           pgtype.UUID   `json:"album_id"`
+	ArtistID          pgtype.UUID   `json:"artist_id"`
+	Genre             string        `json:"genre"`
+	TrackNumber       int32         `json:"track_number"`
+	DiscNumber        int32         `json:"disc_number"`
+	DurationSeconds   int32         `json:"duration_seconds"`
+	Path              string        `json:"path"`
+	Format            string        `json:"format"`
+	ReplayGainTrackDb pgtype.Float8 `json:"replay_gain_track_db"`
+	BitDepth          int32         `json:"bit_depth"`
+	SampleRate        int32         `json:"sample_rate"`
+	Channels          int32         `json:"channels"`
+	BitRate           int32         `json:"bit_rate"`
+	SizeBytes         int64         `json:"size_bytes"`
+	Fingerprint       string        `json:"fingerprint"`
+	FileModTime       pgtype.Int8   `json:"file_mod_time"`
+}
+
+func (q *Queries) UpsertTrack(ctx context.Context, arg UpsertTrackParams) (Track, error) {
+	row := q.db.QueryRow(ctx, upsertTrack,
+		arg.Title,
+		arg.AlbumID,
+		arg.ArtistID,
+		arg.Genre,
+		arg.TrackNumber,
+		arg.DiscNumber,
+		arg.DurationSeconds,
+		arg.Path,
+		arg.Format,
+		arg.ReplayGainTrackDb,
+		arg.BitDepth,
+		arg.SampleRate,
+		arg.Channels,
+		arg.BitRate,
+		arg.SizeBytes,
+		arg.Fingerprint,
+		arg.FileModTime,
+	)
+	var i Track
+	err := row.Scan(
+		&i.ID,
+		&i.Title,
+		&i.AlbumID,
+		&i.ArtistID,
+		&i.Genre,
+		&i.TrackNumber,
+		&i.DiscNumber,
+		&i.DurationSeconds,
+		&i.Path,
+		&i.Format,
+		&i.ReplayGainTrackDb,
+		&i.BitDepth,
+		&i.SampleRate,
+		&i.Channels,
+		&i.PlayCount,
+		&i.LastPlayedAt,
+		&i.BitRate,
+		&i.SizeBytes,
+		&i.Fingerprint,
+		&i.FileModTime,
+	)
+	return i, err
 }

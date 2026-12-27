@@ -40,18 +40,6 @@ func (q *Queries) ClearPlaylistTracks(ctx context.Context, playlistID pgtype.UUI
 	return err
 }
 
-const countPlaylistTracks = `-- name: CountPlaylistTracks :one
-SELECT COUNT(*) FROM playlist_tracks
-WHERE playlist_id = $1
-`
-
-func (q *Queries) CountPlaylistTracks(ctx context.Context, playlistID pgtype.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, countPlaylistTracks, playlistID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const listPlaylistTracks = `-- name: ListPlaylistTracks :many
 SELECT playlist_id, track_id, position FROM playlist_tracks
 WHERE playlist_id = $1
@@ -93,33 +81,41 @@ func (q *Queries) RemovePlaylistTrack(ctx context.Context, arg RemovePlaylistTra
 	return err
 }
 
-const removePlaylistTrackAtPosition = `-- name: RemovePlaylistTrackAtPosition :exec
-DELETE FROM playlist_tracks
-WHERE playlist_id = $1 AND position = $2
+const replacePlaylistTracks = `-- name: ReplacePlaylistTracks :one
+WITH removed AS (
+    DELETE FROM playlist_tracks
+    WHERE playlist_id = $1
+),
+added AS (
+    INSERT INTO playlist_tracks (playlist_id, track_id, position)
+    SELECT $1, song.id, (SELECT COALESCE(MAX(position), -1) FROM playlist_tracks WHERE playlist_id = $1) + song.ord::int
+    FROM unnest($2::uuid[]) WITH ORDINALITY AS song(id, ord)
+)
+UPDATE playlists
+SET updated_at = now()
+WHERE playlists.id = $1
+RETURNING id, name, owner_id, public, created_at, updated_at
 `
 
-type RemovePlaylistTrackAtPositionParams struct {
-	PlaylistID pgtype.UUID `json:"playlist_id"`
-	Position   int32       `json:"position"`
+type ReplacePlaylistTracksParams struct {
+	PlaylistID pgtype.UUID   `json:"playlist_id"`
+	TrackIds   []pgtype.UUID `json:"track_ids"`
 }
 
-func (q *Queries) RemovePlaylistTrackAtPosition(ctx context.Context, arg RemovePlaylistTrackAtPositionParams) error {
-	_, err := q.db.Exec(ctx, removePlaylistTrackAtPosition, arg.PlaylistID, arg.Position)
-	return err
-}
-
-const shiftPlaylistTracksAfterPosition = `-- name: ShiftPlaylistTracksAfterPosition :exec
-UPDATE playlist_tracks
-SET position = position - 1
-WHERE playlist_id = $1 AND position > $2
-`
-
-type ShiftPlaylistTracksAfterPositionParams struct {
-	PlaylistID pgtype.UUID `json:"playlist_id"`
-	Position   int32       `json:"position"`
-}
-
-func (q *Queries) ShiftPlaylistTracksAfterPosition(ctx context.Context, arg ShiftPlaylistTracksAfterPositionParams) error {
-	_, err := q.db.Exec(ctx, shiftPlaylistTracksAfterPosition, arg.PlaylistID, arg.Position)
-	return err
+// One statement, so a failed insert cannot leave the playlist half replaced.
+// New songs go after the old positions because a delete and an insert of the
+// same key would collide inside a single statement. There is no ON CONFLICT on
+// purpose: it would let two concurrent replacements merge into one list.
+func (q *Queries) ReplacePlaylistTracks(ctx context.Context, arg ReplacePlaylistTracksParams) (Playlist, error) {
+	row := q.db.QueryRow(ctx, replacePlaylistTracks, arg.PlaylistID, arg.TrackIds)
+	var i Playlist
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.OwnerID,
+		&i.Public,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }

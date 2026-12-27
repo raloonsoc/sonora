@@ -1,15 +1,23 @@
 package subsonic
 
 import (
+	"errors"
 	"net/http"
-	"sort"
 	"strconv"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/raloonsoc/sonora/internal/db/sqlc"
 	"github.com/raloonsoc/sonora/internal/rest"
 )
+
+const foreignKeyViolation = "23503"
+
+func isForeignKeyViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == foreignKeyViolation
+}
 
 type playlistsSubsonicResponse struct {
 	baseResponse
@@ -17,7 +25,7 @@ type playlistsSubsonicResponse struct {
 }
 
 type playlistsEntry struct {
-	Playlist []playlistItem `json:"playlist" xml:"playlist"`
+	Playlist []playlistItem `json:"playlist,omitempty" xml:"playlist"`
 }
 
 type playlistItem struct {
@@ -45,7 +53,7 @@ type playlistWithSongs struct {
 	Changed   time.Time   `json:"changed" xml:"changed,attr"`
 	SongCount int         `json:"songCount" xml:"songCount,attr"`
 	Duration  int         `json:"duration" xml:"duration,attr"`
-	Entry     []songEntry `json:"entry" xml:"entry"`
+	Entry     []songEntry `json:"entry,omitempty" xml:"entry"`
 }
 
 func (h *Handler) GetPlaylistsHandler(w http.ResponseWriter, r *http.Request) {
@@ -181,8 +189,31 @@ func (h *Handler) CreatePlaylistHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	// Validate every songId up front so a bad one leaves an existing playlist intact.
+	trackIDs := make([]pgtype.UUID, 0, len(songIds))
+	for _, sid := range songIds {
+		trackId, err := parseUUID(sid)
+		if err != nil {
+			writeError(w, r, rest.CodeGeneric, "invalid songId")
+			return
+		}
+		trackIDs = append(trackIDs, trackId)
+	}
+
+	// Checked before creating anything: a create-by-name with an unknown song
+	// must not leave an empty playlist behind.
+	tracks, err := h.tracksByIDs(r.Context(), trackIDs)
+	if err != nil {
+		writeError(w, r, rest.CodeGeneric, "internal error")
+		return
+	}
+	if len(tracks) != len(trackIDs) {
+		writeError(w, r, rest.CodeDataNotFound, "song not found")
+		return
+	}
+
 	var playlist sqlc.Playlist
-	var err error
+	created := false
 
 	if playlistIdParam == "" {
 		if nameParam == "" {
@@ -198,6 +229,7 @@ func (h *Handler) CreatePlaylistHandler(w http.ResponseWriter, r *http.Request) 
 			writeError(w, r, rest.CodeGeneric, "internal error")
 			return
 		}
+		created = true
 	} else {
 		playlistId, err := parseUUID(playlistIdParam)
 		if err != nil {
@@ -213,35 +245,28 @@ func (h *Handler) CreatePlaylistHandler(w http.ResponseWriter, r *http.Request) 
 			writeError(w, r, rest.CodeNotAuthorized, "playlist is not owned by the user")
 			return
 		}
-		if err := h.Queries.ClearPlaylistTracks(r.Context(), playlist.ID); err != nil {
-			writeError(w, r, rest.CodeGeneric, "internal error")
-			return
-		}
 	}
 
-	trackIDs := make([]pgtype.UUID, 0, len(songIds))
-	for i, sid := range songIds {
-		trackId, err := parseUUID(sid)
-		if err != nil {
-			writeError(w, r, rest.CodeGeneric, "invalid songId")
-			return
-		}
-		trackIDs = append(trackIDs, trackId)
-		if _, err := h.Queries.AddPlaylistTrack(r.Context(), sqlc.AddPlaylistTrackParams{
+	if playlistIdParam != "" || len(trackIDs) > 0 {
+		playlist, err = h.Queries.ReplacePlaylistTracks(r.Context(), sqlc.ReplacePlaylistTracksParams{
 			PlaylistID: playlist.ID,
-			TrackID:    trackId,
-			Position:   int32(i),
-		}); err != nil {
+			TrackIds:   trackIDs,
+		})
+		if err != nil && created {
+			// A song deleted between the check above and the insert: drop the
+			// playlist we just made rather than leave it empty.
+			_ = h.Queries.DeletePlaylist(r.Context(), playlist.ID)
+		}
+		if isForeignKeyViolation(err) {
+			writeError(w, r, rest.CodeDataNotFound, "song not found")
+			return
+		}
+		if err != nil {
 			writeError(w, r, rest.CodeGeneric, "internal error")
 			return
 		}
 	}
 
-	tracks, err := h.tracksByIDs(r.Context(), trackIDs)
-	if err != nil {
-		writeError(w, r, rest.CodeGeneric, "internal error")
-		return
-	}
 	songs, err := h.songEntries(r.Context(), user.ID, tracks)
 	if err != nil {
 		writeError(w, r, rest.CodeGeneric, "internal error")
@@ -300,74 +325,41 @@ func (h *Handler) UpdatePlaylistHandler(w http.ResponseWriter, r *http.Request) 
 	nameParam := param(r, "name")
 	publicParam := param(r, "public")
 
-	effectiveName := playlist.Name
-	if nameParam != "" {
-		effectiveName = nameParam
-	}
-	effectivePublic := playlist.Public
-	if publicParam != "" {
-		effectivePublic = publicParam == "true"
-	}
-
-	playlist, err = h.Queries.UpdatePlaylist(r.Context(), sqlc.UpdatePlaylistParams{
-		ID:     playlistId,
-		Name:   effectiveName,
-		Public: effectivePublic,
-	})
-	if err != nil {
-		writeError(w, r, rest.CodeGeneric, "internal error")
-		return
-	}
 	indicesToRemove := params(r, "songIndexToRemove")
-	positions := make([]int, 0, len(indicesToRemove))
+	removeIndexes := make([]int32, 0, len(indicesToRemove))
 	for _, idxStr := range indicesToRemove {
-		pos, err := strconv.Atoi(idxStr)
+		idx, err := strconv.ParseInt(idxStr, 10, 32)
 		if err != nil {
 			writeError(w, r, rest.CodeGeneric, "invalid songIndexToRemove")
 			return
 		}
-		positions = append(positions, pos)
-	}
-	sort.Sort(sort.Reverse(sort.IntSlice(positions)))
-
-	for _, pos := range positions {
-		if err := h.Queries.RemovePlaylistTrackAtPosition(r.Context(), sqlc.RemovePlaylistTrackAtPositionParams{
-			PlaylistID: playlistId,
-			Position:   int32(pos),
-		}); err != nil {
-			writeError(w, r, rest.CodeGeneric, "internal error")
-			return
-		}
-		if err := h.Queries.ShiftPlaylistTracksAfterPosition(r.Context(), sqlc.ShiftPlaylistTracksAfterPositionParams{
-			PlaylistID: playlistId,
-			Position:   int32(pos),
-		}); err != nil {
-			writeError(w, r, rest.CodeGeneric, "internal error")
-			return
-		}
+		removeIndexes = append(removeIndexes, int32(idx))
 	}
 
 	songIdsToAdd := params(r, "songIdToAdd")
-	count, err := h.Queries.CountPlaylistTracks(r.Context(), playlistId)
-	if err != nil {
-		writeError(w, r, rest.CodeGeneric, "internal error")
-		return
-	}
-
-	for i, sid := range songIdsToAdd {
+	addTrackIDs := make([]pgtype.UUID, 0, len(songIdsToAdd))
+	for _, sid := range songIdsToAdd {
 		trackId, err := parseUUID(sid)
 		if err != nil {
 			writeError(w, r, rest.CodeGeneric, "invalid songIdToAdd")
 			return
 		}
-		if _, err := h.Queries.AddPlaylistTrack(r.Context(), sqlc.AddPlaylistTrackParams{
-			PlaylistID: playlistId,
-			TrackID:    trackId,
-			Position:   int32(count) + int32(i),
-		}); err != nil {
-			writeError(w, r, rest.CodeGeneric, "internal error")
+		addTrackIDs = append(addTrackIDs, trackId)
+	}
+
+	if _, err := h.Queries.UpdatePlaylist(r.Context(), sqlc.UpdatePlaylistParams{
+		ID:            playlistId,
+		Name:          pgtype.Text{String: nameParam, Valid: nameParam != ""},
+		Public:        pgtype.Bool{Bool: publicParam == "true", Valid: publicParam != ""},
+		RemoveIndexes: removeIndexes,
+		AddTrackIds:   addTrackIDs,
+	}); err != nil {
+		if isForeignKeyViolation(err) {
+			writeError(w, r, rest.CodeDataNotFound, "song not found")
 			return
 		}
+		writeError(w, r, rest.CodeGeneric, "internal error")
+		return
 	}
 	encodeResponse(w, r, newBaseResponse())
 }
