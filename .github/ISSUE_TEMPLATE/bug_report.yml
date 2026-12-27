@@ -1,0 +1,61 @@
+name: Bug report
+description: Something does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: One bug per issue, in English or Spanish. For a security problem, do not include the details; only ask for a private contact.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Include what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Play a FLAC file at 96 kHz
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Sonora version
+      description: The exact version, not "latest". It is the serverVersion field in any API response.
+      placeholder: "0.4.1"
+    validations:
+      required: true
+  - type: input
+    id: client
+    attributes:
+      label: Client and version
+      placeholder: Feishin 1.0.0, or "none"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: How you run Sonora, the operating system and the architecture.
+      placeholder: Docker on Debian 13, arm64
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Remove credentials first, including the u, p, t and s URL parameters.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched open and closed issues.
+          required: true
+        - label: It happens on the latest release.
+          required: true
