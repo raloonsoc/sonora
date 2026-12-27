@@ -76,7 +76,7 @@ func main() {
 		DB:                   pool,
 		Queries:              queries,
 		LyricsLRCLIBFallback: cfg.LyricsLRCLIBFallback,
-		JWTSecret:            cfg.JWTSecret,
+		SecretKey:            cfg.SecretKey,
 		ExternalInfo:         cfg.ExternalInfo,
 		Deezer:               deezerClient,
 		ScanStatus:           scanStatus,
@@ -135,7 +135,7 @@ func main() {
 	}()
 
 	slog.Info("starting sonora", "http_addr", cfg.HTTPAddr)
-	protectedMux := subsonic.SubsonicAuthMiddleware(queries, cfg.JWTSecret, mux)
+	protectedMux := subsonic.SubsonicAuthMiddleware(queries, cfg.SecretKey, mux)
 	corsProtectedMux := subsonic.CORSMiddleware(protectedMux)
 
 	rootMux := http.NewServeMux()
@@ -212,7 +212,7 @@ func createUserCmd(args []string) {
 
 	queries := sqlc.New(pool)
 
-	hashed, encrypted, err := auth.NewUserCredentials(cfg.JWTSecret, *password)
+	hashed, encrypted, err := auth.NewUserCredentials(cfg.SecretKey, *password)
 	if err != nil {
 		slog.Error("failed to hash password", "error", err)
 		os.Exit(1)

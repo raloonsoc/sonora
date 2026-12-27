@@ -16,7 +16,7 @@ type Config struct {
 	PublicURL string
 
 	DatabaseURL string
-	JWTSecret   string
+	SecretKey   string
 
 	LibraryPath string
 
@@ -95,9 +95,14 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
-	cfg.JWTSecret, err = requireEnv("SONORA_JWT_SECRET")
-	if err != nil {
-		return Config{}, err
+	// SONORA_JWT_SECRET is the old name, kept so existing deployments keep
+	// decrypting the Subsonic passwords stored under that key.
+	cfg.SecretKey = os.Getenv("SONORA_SECRET_KEY")
+	if cfg.SecretKey == "" {
+		cfg.SecretKey = os.Getenv("SONORA_JWT_SECRET")
+	}
+	if cfg.SecretKey == "" {
+		return Config{}, fmt.Errorf("config: required environment variable SONORA_SECRET_KEY is not set")
 	}
 
 	cfg.IngestPollIntervalSeconds, err = getEnvOrDefaultInt("SONORA_INGEST_POLL_INTERVAL_SECONDS", 30)

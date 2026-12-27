@@ -13,7 +13,7 @@ type Handler struct {
 	DB                   *pgxpool.Pool
 	Queries              *sqlc.Queries
 	LyricsLRCLIBFallback bool
-	JWTSecret            string
+	SecretKey            string
 	ExternalInfo         bool
 	Deezer               *deezer.Client
 	ScanStatus           *ingest.ScanStatus

@@ -7,9 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/raloonsoc/sonora/internal/auth"
 	"github.com/raloonsoc/sonora/internal/db/sqlc"
 	"github.com/raloonsoc/sonora/internal/rest"
@@ -99,7 +97,7 @@ func TestGetUsersHandler_NonAdminForbidden(t *testing.T) {
 func TestCreateUserHandler_AdminCreatesUser(t *testing.T) {
 	queries := testQueries(t)
 	seedAdmin(t, queries, "admin", "pw")
-	h := &Handler{Queries: queries, JWTSecret: testJWTSecret}
+	h := &Handler{Queries: queries, SecretKey: testSecretKey}
 
 	req := handlerRequest(t, queries, http.MethodGet, "/rest/createUser?u=admin&username=bob&password=s3cret&adminRole=true&f=json")
 	rec := httptest.NewRecorder()
@@ -119,7 +117,7 @@ func TestCreateUserHandler_AdminCreatesUser(t *testing.T) {
 	if !auth.VerifyPassword(bob.PasswordEncrypted, "s3cret") {
 		t.Error("stored bcrypt hash does not match the requested password")
 	}
-	plain, err := auth.DecryptReversible(testJWTSecret, bob.PasswordSubsonicEncrypted)
+	plain, err := auth.DecryptReversible(testSecretKey, bob.PasswordSubsonicEncrypted)
 	if err != nil {
 		t.Fatalf("decrypting subsonic password: %v", err)
 	}
@@ -131,7 +129,7 @@ func TestCreateUserHandler_AdminCreatesUser(t *testing.T) {
 func TestCreateUserHandler_EncodedPassword(t *testing.T) {
 	queries := testQueries(t)
 	seedAdmin(t, queries, "admin", "pw")
-	h := &Handler{Queries: queries, JWTSecret: testJWTSecret}
+	h := &Handler{Queries: queries, SecretKey: testSecretKey}
 
 	req := handlerRequest(t, queries, http.MethodGet, "/rest/createUser?u=admin&username=bob&password=enc:706c61696e&f=json")
 	rec := httptest.NewRecorder()
@@ -152,7 +150,7 @@ func TestCreateUserHandler_EncodedPassword(t *testing.T) {
 func TestCreateUserHandler_DuplicateUsername(t *testing.T) {
 	queries := testQueries(t)
 	seedAdmin(t, queries, "admin", "pw")
-	h := &Handler{Queries: queries, JWTSecret: testJWTSecret}
+	h := &Handler{Queries: queries, SecretKey: testSecretKey}
 
 	req := handlerRequest(t, queries, http.MethodGet, "/rest/createUser?u=admin&username=admin&password=pw")
 	rec := httptest.NewRecorder()
@@ -164,7 +162,7 @@ func TestCreateUserHandler_DuplicateUsername(t *testing.T) {
 func TestCreateUserHandler_MissingPassword(t *testing.T) {
 	queries := testQueries(t)
 	seedAdmin(t, queries, "admin", "pw")
-	h := &Handler{Queries: queries, JWTSecret: testJWTSecret}
+	h := &Handler{Queries: queries, SecretKey: testSecretKey}
 
 	req := handlerRequest(t, queries, http.MethodGet, "/rest/createUser?u=admin&username=bob")
 	rec := httptest.NewRecorder()
@@ -176,7 +174,7 @@ func TestCreateUserHandler_MissingPassword(t *testing.T) {
 func TestCreateUserHandler_NonAdminForbidden(t *testing.T) {
 	queries := testQueries(t)
 	seedUser(t, queries, "alice", "pw")
-	h := &Handler{Queries: queries, JWTSecret: testJWTSecret}
+	h := &Handler{Queries: queries, SecretKey: testSecretKey}
 
 	req := handlerRequest(t, queries, http.MethodGet, "/rest/createUser?u=alice&username=bob&password=pw")
 	rec := httptest.NewRecorder()
@@ -189,14 +187,7 @@ func TestUpdateUserHandler_ChangesAdminAndPassword(t *testing.T) {
 	queries := testQueries(t)
 	alice := seedUser(t, queries, "alice", "old")
 	seedAdmin(t, queries, "admin", "pw")
-	if _, err := queries.CreateRefreshToken(t.Context(), sqlc.CreateRefreshTokenParams{
-		UserID:    alice.ID,
-		TokenHash: auth.HashRefreshToken("refresh"),
-		ExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true},
-	}); err != nil {
-		t.Fatalf("creating refresh token: %v", err)
-	}
-	h := &Handler{Queries: queries, JWTSecret: testJWTSecret}
+	h := &Handler{Queries: queries, SecretKey: testSecretKey}
 
 	req := handlerRequest(t, queries, http.MethodGet, "/rest/updateUser?u=admin&username=alice&adminRole=true&password=new&f=json")
 	rec := httptest.NewRecorder()
@@ -215,16 +206,13 @@ func TestUpdateUserHandler_ChangesAdminAndPassword(t *testing.T) {
 	if !auth.VerifyPassword(updated.PasswordEncrypted, "new") {
 		t.Error("stored bcrypt hash does not match the new password")
 	}
-	if _, err := queries.GetRefreshTokenByHash(t.Context(), auth.HashRefreshToken("refresh")); err == nil {
-		t.Error("refresh token still exists after password change")
-	}
 }
 
 func TestUpdateUserHandler_NonAdminForbidden(t *testing.T) {
 	queries := testQueries(t)
 	seedUser(t, queries, "alice", "pw")
 	seedUser(t, queries, "bob", "pw")
-	h := &Handler{Queries: queries, JWTSecret: testJWTSecret}
+	h := &Handler{Queries: queries, SecretKey: testSecretKey}
 
 	req := handlerRequest(t, queries, http.MethodGet, "/rest/updateUser?u=alice&username=bob&adminRole=true")
 	rec := httptest.NewRecorder()
@@ -236,7 +224,7 @@ func TestUpdateUserHandler_NonAdminForbidden(t *testing.T) {
 func TestUpdateUserHandler_UnknownUser(t *testing.T) {
 	queries := testQueries(t)
 	seedAdmin(t, queries, "admin", "pw")
-	h := &Handler{Queries: queries, JWTSecret: testJWTSecret}
+	h := &Handler{Queries: queries, SecretKey: testSecretKey}
 
 	req := handlerRequest(t, queries, http.MethodGet, "/rest/updateUser?u=admin&username=ghost&adminRole=true")
 	rec := httptest.NewRecorder()
@@ -294,14 +282,7 @@ func TestDeleteUserHandler_NonAdminForbidden(t *testing.T) {
 func TestChangePasswordHandler_Self(t *testing.T) {
 	queries := testQueries(t)
 	alice := seedUser(t, queries, "alice", "old")
-	if _, err := queries.CreateRefreshToken(t.Context(), sqlc.CreateRefreshTokenParams{
-		UserID:    alice.ID,
-		TokenHash: auth.HashRefreshToken("refresh"),
-		ExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true},
-	}); err != nil {
-		t.Fatalf("creating refresh token: %v", err)
-	}
-	h := &Handler{Queries: queries, JWTSecret: testJWTSecret}
+	h := &Handler{Queries: queries, SecretKey: testSecretKey}
 
 	req := handlerRequest(t, queries, http.MethodGet, "/rest/changePassword?u=alice&username=alice&password=new&f=json")
 	rec := httptest.NewRecorder()
@@ -317,16 +298,13 @@ func TestChangePasswordHandler_Self(t *testing.T) {
 	if !auth.VerifyPassword(updated.PasswordEncrypted, "new") {
 		t.Error("password was not changed")
 	}
-	if _, err := queries.GetRefreshTokenByHash(t.Context(), auth.HashRefreshToken("refresh")); err == nil {
-		t.Error("refresh token still exists after changePassword")
-	}
 }
 
 func TestChangePasswordHandler_OtherNonAdminForbidden(t *testing.T) {
 	queries := testQueries(t)
 	seedUser(t, queries, "alice", "pw")
 	seedUser(t, queries, "bob", "pw")
-	h := &Handler{Queries: queries, JWTSecret: testJWTSecret}
+	h := &Handler{Queries: queries, SecretKey: testSecretKey}
 
 	req := handlerRequest(t, queries, http.MethodGet, "/rest/changePassword?u=alice&username=bob&password=new")
 	rec := httptest.NewRecorder()
@@ -339,7 +317,7 @@ func TestChangePasswordHandler_AdminChangesOther(t *testing.T) {
 	queries := testQueries(t)
 	seedAdmin(t, queries, "admin", "pw")
 	alice := seedUser(t, queries, "alice", "old")
-	h := &Handler{Queries: queries, JWTSecret: testJWTSecret}
+	h := &Handler{Queries: queries, SecretKey: testSecretKey}
 
 	req := handlerRequest(t, queries, http.MethodGet, "/rest/changePassword?u=admin&username=alice&password=new&f=json")
 	rec := httptest.NewRecorder()
@@ -360,7 +338,7 @@ func TestChangePasswordHandler_AdminChangesOther(t *testing.T) {
 func TestChangePasswordHandler_MissingPassword(t *testing.T) {
 	queries := testQueries(t)
 	seedUser(t, queries, "alice", "pw")
-	h := &Handler{Queries: queries, JWTSecret: testJWTSecret}
+	h := &Handler{Queries: queries, SecretKey: testSecretKey}
 
 	req := handlerRequest(t, queries, http.MethodGet, "/rest/changePassword?u=alice&username=alice")
 	rec := httptest.NewRecorder()
@@ -372,7 +350,7 @@ func TestChangePasswordHandler_MissingPassword(t *testing.T) {
 func TestCreateUserHandler_FormPost(t *testing.T) {
 	queries := testQueries(t)
 	seedAdmin(t, queries, "admin", "pw")
-	h := &Handler{Queries: queries, JWTSecret: testJWTSecret}
+	h := &Handler{Queries: queries, SecretKey: testSecretKey}
 
 	form := url.Values{"username": {"bob"}, "password": {"pw"}, "f": {"json"}}
 	req := httptest.NewRequest(http.MethodPost, "/rest/createUser", strings.NewReader(form.Encode()))
