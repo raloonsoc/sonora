@@ -126,14 +126,28 @@ func surroundBitrateKbps(channels, quad, ch51, ch71 int) int {
 	}
 }
 
-// libopus mapping_family 1 only accepts standard Vorbis/surround layouts;
-// side layouts (such as 5.1(side) from AC-3/E-AC-3) and >8-channel layouts
-// fail without remapping to the nearest supported layout.
-const opusSurroundLayoutFilter = "aformat=channel_layouts=mono|stereo|3.0|quad|5.0|5.1|6.1|7.1"
-
-// Native aac also supports 2.1 and 4.0, but rejects >8-channel layouts (e.g.
-// 5.1.4 or 9.1.6) unless remapped.
-const aacSurroundLayoutFilter = "aformat=channel_layouts=mono|stereo|2.1|3.0|4.0|quad|5.0|5.1|6.1|7.1"
+// surroundLayoutFilter forces a fixed target layout per channel count.
+// libopus mapping_family 1 rejects side layouts (such as 5.1(side) from
+// AC-3/E-AC-3) and >8 channels, and native aac rejects >8 channels. Letting
+// aformat pick the "nearest" layout from a list is not stable across ffmpeg
+// releases (6.1 turned 5.0(side) into 6.1 and 10 channels into 5.0), so the
+// target depends only on the channel count.
+func surroundLayoutFilter(channels int) string {
+	layout := "7.1"
+	switch channels {
+	case 3:
+		layout = "3.0"
+	case 4:
+		layout = "quad"
+	case 5:
+		layout = "5.0"
+	case 6:
+		layout = "5.1"
+	case 7:
+		layout = "6.1"
+	}
+	return "aformat=channel_layouts=" + layout
+}
 
 // withChannels adapts the format for a source with the given channel count.
 // Mono, stereo and unknown (<= 2) counts leave the format unchanged so
@@ -148,14 +162,14 @@ func (f TranscodeFormat) withChannels(channels int) TranscodeFormat {
 		// coupled streams and a narrow LFE band); mapping_family 1 keeps
 		// standard surround channel layouts intact in Ogg Opus.
 		f.Bitrate = strconv.Itoa(surroundBitrateKbps(channels, 192, 256, 384)) + "k"
-		f.CodecArgs = append(slices.Clone(f.CodecArgs), "-mapping_family", "1", "-af", opusSurroundLayoutFilter)
+		f.CodecArgs = append(slices.Clone(f.CodecArgs), "-mapping_family", "1", "-af", surroundLayoutFilter(channels))
 	case "aac":
 		// AAC needs ~64 kbps/ch for surround transparency. Native aac handles
 		// standard layouts up to 8 channels directly; only >8-channel layouts
 		// (e.g. 5.1.4, 9.1.6) fail without remapping.
 		f.Bitrate = strconv.Itoa(surroundBitrateKbps(channels, 256, 384, 512)) + "k"
 		if channels > 8 {
-			f.CodecArgs = append(slices.Clone(f.CodecArgs), "-af", aacSurroundLayoutFilter)
+			f.CodecArgs = append(slices.Clone(f.CodecArgs), "-af", surroundLayoutFilter(channels))
 		}
 	case "libmp3lame":
 		// MP3 is limited to 2 channels; downmix explicitly rather than
