@@ -3,6 +3,7 @@ package subsonic
 import (
 	"encoding/json"
 	"encoding/xml"
+	"math"
 	"sort"
 	"testing"
 	"time"
@@ -27,7 +28,7 @@ func TestNewSongEntryJSONShape(t *testing.T) {
 		BitDepth:        24,
 		SampleRate:      44100,
 		Channels:        2,
-		BitRate:         320,
+		BitRate:         320000,
 		SizeBytes:       12345,
 	}
 	album := sqlc.Album{
@@ -70,6 +71,9 @@ func TestNewSongEntryJSONShape(t *testing.T) {
 	if got := fields["year"]; got != float64(2020) {
 		t.Errorf("year = %v, want 2020", got)
 	}
+	if got := fields["bitRate"]; got != float64(320) {
+		t.Errorf("bitRate = %v, want 320", got)
+	}
 
 	unstarred := marshalJSONFields(t, newSongEntry(track, album, artist, artists, "Display", entryAnnotations{}))
 	assertJSONFields(t, unstarred, []string{
@@ -109,8 +113,8 @@ func TestNewSongEntryXMLShape(t *testing.T) {
 	assertXMLAttrs(t, decoded.Attrs, []string{
 		"id", "parent", "title", "isDir", "isVideo", "type", "albumId", "album",
 		"artistId", "artist", "coverArt", "duration", "bitRate", "bitDepth",
-		"samplingRate", "channelCount", "track", "year", "genre", "size",
-		"discNumber", "suffix", "contentType", "path", "displayArtist", "starred",
+		"samplingRate", "channelCount", "year", "genre", "size",
+		"suffix", "contentType", "path", "displayArtist", "starred",
 	})
 
 	unstarred := struct {
@@ -128,9 +132,168 @@ func TestNewSongEntryXMLShape(t *testing.T) {
 	assertXMLAttrs(t, decoded.Attrs, []string{
 		"id", "parent", "title", "isDir", "isVideo", "type", "albumId", "album",
 		"artistId", "artist", "coverArt", "duration", "bitRate", "bitDepth",
-		"samplingRate", "channelCount", "track", "year", "genre", "size",
-		"discNumber", "suffix", "contentType", "path", "displayArtist",
+		"samplingRate", "channelCount", "year", "genre", "size",
+		"suffix", "contentType", "path", "displayArtist",
 	})
+}
+
+func TestNewSongEntryTrackAndDiscOmitZero(t *testing.T) {
+	track := sqlc.Track{
+		ID:          mustTestUUID(t, "11111111-1111-1111-1111-111111111111"),
+		Title:       "Song",
+		Format:      "flac",
+		TrackNumber: 0,
+		DiscNumber:  0,
+	}
+	fields := marshalJSONFields(t, newSongEntry(track, sqlc.Album{}, sqlc.Artist{}, nil, "", entryAnnotations{}))
+	if _, ok := fields["track"]; ok {
+		t.Errorf("JSON track should be omitted when 0, got %v", fields["track"])
+	}
+	if _, ok := fields["discNumber"]; ok {
+		t.Errorf("JSON discNumber should be omitted when 0, got %v", fields["discNumber"])
+	}
+
+	track.TrackNumber = 4
+	track.DiscNumber = 2
+	entry := newSongEntry(track, sqlc.Album{}, sqlc.Artist{}, nil, "", entryAnnotations{})
+	fields = marshalJSONFields(t, entry)
+	if got := fields["track"]; got != float64(4) {
+		t.Errorf("JSON track = %v, want 4", got)
+	}
+	if got := fields["discNumber"]; got != float64(2) {
+		t.Errorf("JSON discNumber = %v, want 2", got)
+	}
+
+	wrapped := struct {
+		XMLName xml.Name `xml:"song"`
+		songEntry
+	}{songEntry: entry}
+	data, err := xml.Marshal(wrapped)
+	if err != nil {
+		t.Fatalf("marshaling XML: %v", err)
+	}
+	var decoded struct {
+		Track      int `xml:"track,attr"`
+		DiscNumber int `xml:"discNumber,attr"`
+	}
+	if err := xml.Unmarshal(data, &decoded); err != nil {
+		t.Fatalf("unmarshaling XML: %v", err)
+	}
+	if decoded.Track != 4 || decoded.DiscNumber != 2 {
+		t.Errorf("XML track/discNumber = %d/%d, want 4/2", decoded.Track, decoded.DiscNumber)
+	}
+}
+
+func TestNewSongEntryReplayGain(t *testing.T) {
+	baseTrack := sqlc.Track{
+		ID:     mustTestUUID(t, "11111111-1111-1111-1111-111111111111"),
+		Title:  "Song",
+		Format: "flac",
+	}
+
+	t.Run("valid value serialized in JSON and XML", func(t *testing.T) {
+		track := baseTrack
+		track.ReplayGainTrackDb = pgtype.Float8{Float64: -3.25, Valid: true}
+		entry := newSongEntry(track, sqlc.Album{}, sqlc.Artist{}, nil, "", entryAnnotations{})
+
+		fields := marshalJSONFields(t, entry)
+		rg, ok := fields["replayGain"].(map[string]any)
+		if !ok {
+			t.Fatalf("replayGain = %T (%v), want object", fields["replayGain"], fields["replayGain"])
+		}
+		assertJSONFields(t, rg, []string{"trackGain"})
+		if got := rg["trackGain"]; got != -3.25 {
+			t.Errorf("trackGain = %v, want -3.25", got)
+		}
+
+		wrapped := struct {
+			XMLName xml.Name `xml:"song"`
+			songEntry
+		}{songEntry: entry}
+		data, err := xml.Marshal(wrapped)
+		if err != nil {
+			t.Fatalf("marshaling XML: %v", err)
+		}
+		var decoded struct {
+			ReplayGain *struct {
+				TrackGain *float64 `xml:"trackGain,attr"`
+			} `xml:"replayGain"`
+		}
+		if err := xml.Unmarshal(data, &decoded); err != nil {
+			t.Fatalf("unmarshaling XML: %v", err)
+		}
+		if decoded.ReplayGain == nil || decoded.ReplayGain.TrackGain == nil || *decoded.ReplayGain.TrackGain != -3.25 {
+			t.Errorf("XML replayGain = %+v, want trackGain=-3.25", decoded.ReplayGain)
+		}
+	})
+
+	t.Run("zero gain is kept", func(t *testing.T) {
+		track := baseTrack
+		track.ReplayGainTrackDb = pgtype.Float8{Float64: 0.0, Valid: true}
+		entry := newSongEntry(track, sqlc.Album{}, sqlc.Artist{}, nil, "", entryAnnotations{})
+
+		fields := marshalJSONFields(t, entry)
+		rg, ok := fields["replayGain"].(map[string]any)
+		if !ok {
+			t.Fatalf("replayGain omitted for 0.0 gain: %+v", fields)
+		}
+		assertJSONFields(t, rg, []string{"trackGain"})
+		if got := rg["trackGain"]; got != float64(0) {
+			t.Errorf("trackGain = %v, want 0", got)
+		}
+	})
+
+	for _, tc := range []struct {
+		name string
+		gain pgtype.Float8
+	}{
+		{"null", pgtype.Float8{}},
+		{"pos_inf", pgtype.Float8{Float64: math.Inf(1), Valid: true}},
+		{"neg_inf", pgtype.Float8{Float64: math.Inf(-1), Valid: true}},
+		{"nan", pgtype.Float8{Float64: math.NaN(), Valid: true}},
+	} {
+		t.Run("omitted for "+tc.name, func(t *testing.T) {
+			track := baseTrack
+			track.ReplayGainTrackDb = tc.gain
+			entry := newSongEntry(track, sqlc.Album{}, sqlc.Artist{}, nil, "", entryAnnotations{})
+
+			fields := marshalJSONFields(t, entry)
+			if _, ok := fields["replayGain"]; ok {
+				t.Errorf("JSON replayGain should be omitted for %s, got %v", tc.name, fields["replayGain"])
+			}
+
+			wrapped := struct {
+				XMLName xml.Name `xml:"song"`
+				songEntry
+			}{songEntry: entry}
+			data, err := xml.Marshal(wrapped)
+			if err != nil {
+				t.Fatalf("marshaling XML: %v", err)
+			}
+			var decoded struct {
+				ReplayGain *struct{} `xml:"replayGain"`
+			}
+			if err := xml.Unmarshal(data, &decoded); err != nil {
+				t.Fatalf("unmarshaling XML: %v", err)
+			}
+			if decoded.ReplayGain != nil {
+				t.Errorf("XML replayGain should be omitted for %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestNewSongEntryBitRateTruncatesBpsToKbps(t *testing.T) {
+	track := sqlc.Track{
+		ID:      mustTestUUID(t, "11111111-1111-1111-1111-111111111111"),
+		Title:   "Song",
+		Format:  "flac",
+		BitRate: 320999,
+	}
+	entry := newSongEntry(track, sqlc.Album{}, sqlc.Artist{}, nil, "", entryAnnotations{})
+	if entry.BitRate != 320 {
+		t.Errorf("bitRate = %d, want 320 (truncated from 320999 bps)", entry.BitRate)
+	}
 }
 
 func mustTestUUID(t *testing.T, value string) pgtype.UUID {

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"sort"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/raloonsoc/sonora/internal/rest"
 )
 
@@ -19,7 +20,7 @@ type indexesSubsonicResponse struct {
 type indexesElement struct {
 	IgnoredArticles string         `json:"ignoredArticles" xml:"ignoredArticles,attr"`
 	LastModified    int64          `json:"lastModified" xml:"lastModified,attr"`
-	Index           []artistsIndex `json:"index" xml:"index"`
+	Index           []artistsIndex `json:"index,omitempty" xml:"index"`
 }
 
 func (h *Handler) GetIndexesHandler(w http.ResponseWriter, r *http.Request) {
@@ -44,11 +45,21 @@ func (h *Handler) GetIndexesHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	artistIDs := make([]pgtype.UUID, len(artists))
+	for i, artist := range artists {
+		artistIDs[i] = artist.ID
+	}
+	albumCounts, err := h.albumCountsByArtistIDs(r.Context(), artistIDs)
+	if err != nil {
+		writeError(w, r, rest.CodeGeneric, "internal error")
+		return
+	}
+
 	grouped := make(map[string][]artistEntry)
 	for _, artist := range artists {
 		letter := artistIndexName(artist.Name)
 		grouped[letter] = append(grouped[letter], newArtistEntry(
-			artist.ID, artist.Name, artist.ImageUrl, 0,
+			artist.ID, artist.Name, artist.ImageUrl, albumCounts[artist.ID.String()],
 			starredAt(starred, artist.ID.String()), ratingFor(ratings, artist.ID.String()),
 		))
 	}

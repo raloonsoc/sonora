@@ -2,6 +2,7 @@ package subsonic
 
 import (
 	"context"
+	"math"
 	"strings"
 	"time"
 
@@ -22,26 +23,31 @@ type entryAnnotations struct {
 // optional context for callers that only have the track row.
 func newSongEntry(track sqlc.Track, album sqlc.Album, artist sqlc.Artist, artistRefs []artistID3Ref, displayArtist string, annotations entryAnnotations) songEntry {
 	entry := songEntry{
-		ID:            track.ID.String(),
-		Title:         track.Title,
-		IsDir:         false,
-		Type:          "music",
-		Track:         int(track.TrackNumber),
-		Duration:      int(track.DurationSeconds),
-		Suffix:        track.Format,
-		ContentType:   streaming.ContentTypeForFormat(track.Format),
-		Genre:         track.Genre,
-		DiscNumber:    int(track.DiscNumber),
-		BitDepth:      int(track.BitDepth),
-		SamplingRate:  int(track.SampleRate),
-		ChannelCount:  int(track.Channels),
-		Path:          track.Path,
-		BitRate:       int(track.BitRate),
+		ID:           track.ID.String(),
+		Title:        track.Title,
+		IsDir:        false,
+		Type:         "music",
+		Track:        int(track.TrackNumber),
+		Duration:     int(track.DurationSeconds),
+		Suffix:       track.Format,
+		ContentType:  streaming.ContentTypeForFormat(track.Format),
+		Genre:        track.Genre,
+		DiscNumber:   int(track.DiscNumber),
+		BitDepth:     int(track.BitDepth),
+		SamplingRate: int(track.SampleRate),
+		ChannelCount: int(track.Channels),
+		Path:         track.Path,
+		// Truncate bps→kbps to match internal/streaming's maxBitRate comparison.
+		BitRate:       int(track.BitRate) / 1000,
 		Size:          int(track.SizeBytes),
 		Artists:       artistRefs,
 		DisplayArtist: displayArtist,
 		Starred:       annotations.Starred,
 		UserRating:    annotations.UserRating,
+	}
+	if track.ReplayGainTrackDb.Valid && !math.IsNaN(track.ReplayGainTrackDb.Float64) && !math.IsInf(track.ReplayGainTrackDb.Float64, 0) {
+		gain := track.ReplayGainTrackDb.Float64
+		entry.ReplayGain = &replayGainEntry{TrackGain: &gain}
 	}
 	if album.ID.Valid {
 		entry.Parent = album.ID.String()

@@ -25,7 +25,7 @@ type musicFoldersSubsonicResponse struct {
 }
 
 type musicFoldersEntry struct {
-	MusicFolder []musicFolderItem `json:"musicFolder" xml:"musicFolder"`
+	MusicFolder []musicFolderItem `json:"musicFolder,omitempty" xml:"musicFolder"`
 }
 
 type musicFolderItem struct {

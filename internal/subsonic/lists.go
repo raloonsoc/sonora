@@ -19,7 +19,7 @@ type songsByGenreSubsonicResponse struct {
 }
 
 type songListElement struct {
-	Song []songEntry `json:"song" xml:"song"`
+	Song []songEntry `json:"song,omitempty" xml:"song"`
 }
 
 func (h *Handler) GetRandomSongsHandler(w http.ResponseWriter, r *http.Request) {

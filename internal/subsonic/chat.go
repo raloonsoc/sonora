@@ -16,7 +16,7 @@ type chatMessagesSubsonicResponse struct {
 }
 
 type chatMessagesElement struct {
-	ChatMessage []chatMessage `json:"chatMessage" xml:"chatMessage"`
+	ChatMessage []chatMessage `json:"chatMessage,omitempty" xml:"chatMessage"`
 }
 
 type chatMessage struct {

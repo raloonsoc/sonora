@@ -21,7 +21,7 @@ type usersSubsonicResponse struct {
 }
 
 type usersElement struct {
-	User []userEntry `json:"user" xml:"user"`
+	User []userEntry `json:"user,omitempty" xml:"user"`
 }
 
 // newUserEntry maps Sonora's single is_admin flag onto the Subsonic role set.

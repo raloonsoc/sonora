@@ -13,7 +13,7 @@ type internetRadioStationsSubsonicResponse struct {
 }
 
 type internetRadioStationsElement struct {
-	InternetRadioStation []internetRadioStation `json:"internetRadioStation" xml:"internetRadioStation"`
+	InternetRadioStation []internetRadioStation `json:"internetRadioStation,omitempty" xml:"internetRadioStation"`
 }
 
 type internetRadioStation struct {

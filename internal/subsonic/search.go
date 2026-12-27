@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/raloonsoc/sonora/internal/db/sqlc"
 	"github.com/raloonsoc/sonora/internal/rest"
 )
@@ -14,9 +15,9 @@ type search2SubsonicResponse struct {
 }
 
 type searchResult2 struct {
-	Artist []artistEntry `json:"artist" xml:"artist"`
-	Album  []legacyChild `json:"album" xml:"album"`
-	Song   []songEntry   `json:"song" xml:"song"`
+	Artist []artistEntry `json:"artist,omitempty" xml:"artist"`
+	Album  []legacyChild `json:"album,omitempty" xml:"album"`
+	Song   []songEntry   `json:"song,omitempty" xml:"song"`
 }
 
 type searchSubsonicResponse struct {
@@ -25,7 +26,7 @@ type searchSubsonicResponse struct {
 }
 
 type searchResult struct {
-	Match []any `json:"match" xml:"match"`
+	Match []any `json:"match,omitempty" xml:"match"`
 }
 
 type searchRequest struct {
@@ -221,9 +222,17 @@ func (h *Handler) runSearch(ctx context.Context, user sqlc.User, request searchR
 		if err != nil {
 			return data, err
 		}
+		artistIDs := make([]pgtype.UUID, len(rows))
+		for i, row := range rows {
+			artistIDs[i] = row.ID
+		}
+		albumCounts, err := h.albumCountsByArtistIDs(ctx, artistIDs)
+		if err != nil {
+			return data, err
+		}
 		for _, row := range rows {
 			data.artists = append(data.artists, newArtistEntry(
-				row.ID, row.Name, row.ImageUrl, 0,
+				row.ID, row.Name, row.ImageUrl, albumCounts[row.ID.String()],
 				starredAt(starred, row.ID.String()), ratingFor(ratings, row.ID.String()),
 			))
 		}

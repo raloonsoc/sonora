@@ -17,7 +17,7 @@ type bookmarksSubsonicResponse struct {
 }
 
 type bookmarksElement struct {
-	Bookmark []bookmarkEntry `json:"bookmark" xml:"bookmark"`
+	Bookmark []bookmarkEntry `json:"bookmark,omitempty" xml:"bookmark"`
 }
 
 type bookmarkEntry struct {

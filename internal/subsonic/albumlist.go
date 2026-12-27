@@ -22,11 +22,11 @@ type albumListLegacySubsonicResponse struct {
 }
 
 type albumListEntry struct {
-	Album []albumListItem `json:"album" xml:"album"`
+	Album []albumListItem `json:"album,omitempty" xml:"album"`
 }
 
 type albumListLegacyEntry struct {
-	Album []legacyChild `json:"album" xml:"album"`
+	Album []legacyChild `json:"album,omitempty" xml:"album"`
 }
 
 type albumListItem struct {
@@ -66,7 +66,7 @@ type genresSubsonicResponse struct {
 }
 
 type genresEntry struct {
-	Genre []genreItem `json:"genre" xml:"genre"`
+	Genre []genreItem `json:"genre,omitempty" xml:"genre"`
 }
 
 type genreItem struct {

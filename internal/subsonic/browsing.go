@@ -5,6 +5,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/raloonsoc/sonora/internal/db/sqlc"
 	"github.com/raloonsoc/sonora/internal/rest"
 )
@@ -17,12 +18,12 @@ type artistsSubsonicResponse struct {
 
 type artistElement struct {
 	IgnoredArticles string         `json:"ignoredArticles" xml:"ignoredArticles,attr"`
-	Index           []artistsIndex `json:"index" xml:"index"`
+	Index           []artistsIndex `json:"index,omitempty" xml:"index"`
 }
 
 type artistsIndex struct {
 	Name    string        `json:"name" xml:"name,attr"`
-	Artists []artistEntry `json:"artist" xml:"artist"`
+	Artists []artistEntry `json:"artist,omitempty" xml:"artist"`
 }
 
 type artistEntry struct {
@@ -68,35 +69,45 @@ type albumWithSongs struct {
 	UserRating int         `json:"userRating,omitempty" xml:"userRating,attr,omitempty"`
 }
 
+type replayGainEntry struct {
+	TrackGain    *float64 `json:"trackGain,omitempty" xml:"trackGain,attr,omitempty"`
+	AlbumGain    *float64 `json:"albumGain,omitempty" xml:"albumGain,attr,omitempty"`
+	TrackPeak    *float64 `json:"trackPeak,omitempty" xml:"trackPeak,attr,omitempty"`
+	AlbumPeak    *float64 `json:"albumPeak,omitempty" xml:"albumPeak,attr,omitempty"`
+	BaseGain     *float64 `json:"baseGain,omitempty" xml:"baseGain,attr,omitempty"`
+	FallbackGain *float64 `json:"fallbackGain,omitempty" xml:"fallbackGain,attr,omitempty"`
+}
+
 type songEntry struct {
-	ID            string         `json:"id" xml:"id,attr"`
-	Parent        string         `json:"parent" xml:"parent,attr"`
-	Title         string         `json:"title" xml:"title,attr"`
-	IsDir         bool           `json:"isDir" xml:"isDir,attr"`
-	IsVideo       bool           `json:"isVideo" xml:"isVideo,attr"`
-	Type          string         `json:"type" xml:"type,attr"`
-	AlbumID       string         `json:"albumId" xml:"albumId,attr"`
-	Album         string         `json:"album" xml:"album,attr"`
-	ArtistID      string         `json:"artistId" xml:"artistId,attr"`
-	Artist        string         `json:"artist" xml:"artist,attr"`
-	CoverArt      string         `json:"coverArt" xml:"coverArt,attr"`
-	Duration      int            `json:"duration" xml:"duration,attr"`
-	BitRate       int            `json:"bitRate" xml:"bitRate,attr"`
-	BitDepth      int            `json:"bitDepth" xml:"bitDepth,attr"`
-	SamplingRate  int            `json:"samplingRate" xml:"samplingRate,attr"`
-	ChannelCount  int            `json:"channelCount" xml:"channelCount,attr"`
-	Track         int            `json:"track" xml:"track,attr"`
-	Year          int            `json:"year" xml:"year,attr"`
-	Genre         string         `json:"genre" xml:"genre,attr"`
-	Size          int            `json:"size" xml:"size,attr"`
-	DiscNumber    int            `json:"discNumber" xml:"discNumber,attr"`
-	Suffix        string         `json:"suffix" xml:"suffix,attr"`
-	ContentType   string         `json:"contentType" xml:"contentType,attr"`
-	Path          string         `json:"path" xml:"path,attr"`
-	Artists       []artistID3Ref `json:"artists" xml:"artists"`
-	DisplayArtist string         `json:"displayArtist" xml:"displayArtist,attr"`
-	Starred       *time.Time     `json:"starred,omitempty" xml:"starred,attr,omitempty"`
-	UserRating    int            `json:"userRating,omitempty" xml:"userRating,attr,omitempty"`
+	ID            string           `json:"id" xml:"id,attr"`
+	Parent        string           `json:"parent" xml:"parent,attr"`
+	Title         string           `json:"title" xml:"title,attr"`
+	IsDir         bool             `json:"isDir" xml:"isDir,attr"`
+	IsVideo       bool             `json:"isVideo" xml:"isVideo,attr"`
+	Type          string           `json:"type" xml:"type,attr"`
+	AlbumID       string           `json:"albumId" xml:"albumId,attr"`
+	Album         string           `json:"album" xml:"album,attr"`
+	ArtistID      string           `json:"artistId" xml:"artistId,attr"`
+	Artist        string           `json:"artist" xml:"artist,attr"`
+	CoverArt      string           `json:"coverArt" xml:"coverArt,attr"`
+	Duration      int              `json:"duration" xml:"duration,attr"`
+	BitRate       int              `json:"bitRate" xml:"bitRate,attr"`
+	BitDepth      int              `json:"bitDepth" xml:"bitDepth,attr"`
+	SamplingRate  int              `json:"samplingRate" xml:"samplingRate,attr"`
+	ChannelCount  int              `json:"channelCount" xml:"channelCount,attr"`
+	Track         int              `json:"track,omitempty" xml:"track,attr,omitempty"`
+	Year          int              `json:"year" xml:"year,attr"`
+	Genre         string           `json:"genre" xml:"genre,attr"`
+	Size          int              `json:"size" xml:"size,attr"`
+	DiscNumber    int              `json:"discNumber,omitempty" xml:"discNumber,attr,omitempty"`
+	Suffix        string           `json:"suffix" xml:"suffix,attr"`
+	ContentType   string           `json:"contentType" xml:"contentType,attr"`
+	Path          string           `json:"path" xml:"path,attr"`
+	Artists       []artistID3Ref   `json:"artists,omitempty" xml:"artists"`
+	DisplayArtist string           `json:"displayArtist" xml:"displayArtist,attr"`
+	Starred       *time.Time       `json:"starred,omitempty" xml:"starred,attr,omitempty"`
+	UserRating    int              `json:"userRating,omitempty" xml:"userRating,attr,omitempty"`
+	ReplayGain    *replayGainEntry `json:"replayGain,omitempty" xml:"replayGain,omitempty"`
 }
 
 type artistID3Ref struct {
@@ -126,7 +137,7 @@ type artistWithAlbumsSubsonicResponse struct {
 
 type artistWithAlbums struct {
 	artistEntry
-	Album []albumEntry `json:"album" xml:"album"`
+	Album []albumEntry `json:"album,omitempty" xml:"album"`
 }
 
 // Search3 types
@@ -136,9 +147,9 @@ type search3SubsonicResponse struct {
 }
 
 type searchResult3 struct {
-	Artist []artistEntry `json:"artist" xml:"artist"`
-	Album  []albumEntry  `json:"album" xml:"album"`
-	Song   []songEntry   `json:"song" xml:"song"`
+	Artist []artistEntry `json:"artist,omitempty" xml:"artist"`
+	Album  []albumEntry  `json:"album,omitempty" xml:"album"`
+	Song   []songEntry   `json:"song,omitempty" xml:"song"`
 }
 
 func (h *Handler) GetArtistsHandler(w http.ResponseWriter, r *http.Request) {
@@ -164,11 +175,21 @@ func (h *Handler) GetArtistsHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	artistIDs := make([]pgtype.UUID, len(artists))
+	for i, a := range artists {
+		artistIDs[i] = a.ID
+	}
+	albumCounts, err := h.albumCountsByArtistIDs(r.Context(), artistIDs)
+	if err != nil {
+		writeError(w, r, rest.CodeGeneric, "internal error")
+		return
+	}
+
 	grouped := make(map[string][]artistEntry)
 	for _, a := range artists {
 		letter := artistIndexName(a.Name)
 		grouped[letter] = append(grouped[letter], newArtistEntry(
-			a.ID, a.Name, a.ImageUrl, 0, starredAt(starredTimes, a.ID.String()), ratingFor(ratings, a.ID.String()),
+			a.ID, a.Name, a.ImageUrl, albumCounts[a.ID.String()], starredAt(starredTimes, a.ID.String()), ratingFor(ratings, a.ID.String()),
 		))
 	}
 	letters := make([]string, 0, len(grouped))

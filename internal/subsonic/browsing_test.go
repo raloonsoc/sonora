@@ -222,8 +222,8 @@ func TestGetArtistsHandler_Empty(t *testing.T) {
 	}
 }
 
-// Starred and rating lookups must each be one bulk query instead of a
-// per-artist round trip (N+1). Both use Query, like the artist list itself.
+// Starred, rating and album-count lookups must each be one bulk query instead
+// of a per-artist round trip (N+1). All use Query, like the artist list itself.
 func TestGetArtistsHandler_LoadsStarredArtistsInOneQuery(t *testing.T) {
 	var artistID pgtype.UUID
 	if err := artistID.Scan("11111111-1111-1111-1111-111111111111"); err != nil {
@@ -242,8 +242,8 @@ func TestGetArtistsHandler_LoadsStarredArtistsInOneQuery(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if db.queryCalls != 3 {
-		t.Errorf("getArtists issued %d list/state queries, want 3 (artists + bulk starred + bulk ratings)", db.queryCalls)
+	if db.queryCalls != 4 {
+		t.Errorf("getArtists issued %d list/state queries, want 4 (artists + bulk starred + bulk ratings + bulk album counts)", db.queryCalls)
 	}
 }
 

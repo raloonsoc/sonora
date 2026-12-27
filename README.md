@@ -40,7 +40,7 @@ It is written in Go and ships as a single static binary, backed by PostgreSQL. N
 ### Fidelity first
 
 - **Bit-perfect passthrough** for FLAC and original files up to 48 kHz.
-- **On-demand transcoding** only for hi-res sources, to the format the client asks for: Opus 128k by default, AAC 192k in fragmented MP4, or MP3 192k.
+- **On-demand transcoding** for hi-res sources (> 48 kHz) or when the client sets `maxBitRate` below the source bitrate: Opus 128k by default, AAC 192k in fragmented MP4, or MP3 192k (capped to `maxBitRate`, minimum 32k).
 - **Seeking and resuming** through HTTP Range requests on every stream.
 - **ReplayGain analysis** (EBU R128) at ingest time.
 
@@ -207,7 +207,7 @@ flowchart LR
 
 ### Ingestion
 
-A polling watcher scans the library every 30 seconds by default and ingests any file that is not yet in the database: metadata with `ffprobe`, a Chromaprint fingerprint with `fpcalc`, ReplayGain with `ffmpeg loudnorm`, cover art, and an artist photo looked up in the background.
+A polling watcher scans the library every 30 seconds by default and ingests any file that is not yet in the database or whose modification time or size has changed: metadata with `ffprobe`, a Chromaprint fingerprint with `fpcalc`, ReplayGain with `ffmpeg loudnorm`, cover art, and an artist photo looked up in the background.
 
 Polling is deliberate. `fsnotify` does not reliably see host-side changes through Docker Desktop or OrbStack bind mounts, which is how most people run Sonora.
 
@@ -216,17 +216,17 @@ Artist photos are looked up in the background for every real track artist, inclu
 ### Streaming
 
 ```
-GET /rest/stream?id=…&format=…
+GET /rest/stream?id=…&format=…&maxBitRate=…
    │
-   ├─ ≤ 48 kHz, or format=raw ──▶ original file, bit-perfect
+   ├─ format=raw, or ≤ 48 kHz within maxBitRate ──▶ original file, bit-perfect
    │
-   └─ > 48 kHz ──▶ on-demand transcode
-                   ├─ format=aac ──▶ AAC 192k, fragmented MP4
-                   ├─ format=mp3 ──▶ MP3 192k
-                   └─ otherwise ───▶ Opus 128k
+   └─ > 48 kHz or exceeds maxBitRate ──▶ on-demand transcode (capped to maxBitRate, min 32k)
+                                         ├─ format=aac ──▶ AAC 192k, fragmented MP4
+                                         ├─ format=mp3 ──▶ MP3 192k (rounded down to CBR step)
+                                         └─ otherwise ───▶ Opus 128k
 ```
 
-AAC is wrapped in fragmented MP4 instead of raw ADTS because Safari, macOS and iOS apps, and Amperfy cannot play plain ADTS. Each `(track, format)` pair is cached on disk and swept after 30 days. A per-path lock prevents duplicate transcodes, and `SONORA_TRANSCODE_WORKERS` bounds the number of `ffmpeg` processes. Every response goes through `http.ServeContent`, so Range requests work for seeking and resuming.
+AAC is wrapped in fragmented MP4 instead of raw ADTS because Safari, macOS and iOS apps, and Amperfy cannot play plain ADTS. Each `(track, encoding profile)` pair is cached on disk and swept after 30 days. A per-path lock prevents duplicate transcodes, and `SONORA_TRANSCODE_WORKERS` bounds the number of `ffmpeg` processes. Every response goes through `http.ServeContent`, so Range requests work for seeking and resuming.
 
 ### Lyrics
 

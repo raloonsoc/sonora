@@ -15,7 +15,7 @@ type lyricsListSubsonicResponse struct {
 }
 
 type lyricsListElement struct {
-	StructuredLyrics []structuredLyrics `json:"structuredLyrics" xml:"structuredLyrics"`
+	StructuredLyrics []structuredLyrics `json:"structuredLyrics,omitempty" xml:"structuredLyrics"`
 }
 
 type structuredLyrics struct {
