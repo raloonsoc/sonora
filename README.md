@@ -59,7 +59,7 @@ It is written in Go and ships as a single static binary, backed by PostgreSQL. N
 
 - **Synced lyrics** from local `.lrc` files, with an optional [LRCLIB] fallback and word-by-word timing when the source has it.
 - **Playlists**, **favorites** and **scrobbling**.
-- **Per-user play history** recorded from scrobbles for future listening stats.
+- **Per-user play history** recorded from scrobbles, with a [yearly summary](docs/wrapped.md) of top tracks, artists, albums and genres.
 - **XML and JSON** responses, and every endpoint served both bare and with the legacy `.view` suffix.
 - **GET and POST** parameters, including OpenSubsonic `formPost` (`application/x-www-form-urlencoded`).
 - **Subsonic authentication** with token or password credentials, with passwords stored as bcrypt plus an AES-256-GCM encrypted copy.
@@ -265,7 +265,10 @@ Browsing is ID3-based, with the legacy folder endpoints (`getIndexes`, `getMusic
 | **Users** | `getUsers` · `getUser` · `createUser` · `updateUser` · `deleteUser` · `changePassword` · `getAvatar` |
 | **Bookmarks** | `getBookmarks` · `createBookmark` · `deleteBookmark` |
 | **Play queue** | `getPlayQueue` · `savePlayQueue` · `getPlayQueueByIndex` · `savePlayQueueByIndex` |
+| **Listening stats** | `getWrapped` (Sonora only) |
 | **Other** | `scrobble` |
+
+`getWrapped` returns a user's yearly listening summary. Its parameters and response are documented in [docs/wrapped.md](docs/wrapped.md).
 
 ### Deliberately unsupported
 
@@ -311,6 +314,7 @@ Database access uses [`sqlc`](https://sqlc.dev): hand-written SQL compiled into 
 - Streaming with Range support, FLAC passthrough and Opus, AAC or MP3 transcoding negotiated through the `format` parameter.
 - bcrypt and AES-256-GCM credentials, Subsonic token and password auth, and `sonora create-user`.
 - Synced lyrics from `.lrc` files and LRCLIB.
+- Per-user play history and a yearly listening summary (`getWrapped`).
 - 68 OpenSubsonic endpoints in XML and JSON (GET and `formPost`), covering browsing, search, lists, ratings, favorites, playlists, bookmarks, play queue, now playing, user management, internet radio, shares with a public page, chat, scan status and Deezer-backed artist/album info, verified against Feishin. Podcasts, jukebox and video answer a Subsonic error explaining why they are out of scope.
 - Multi-arch images on `ghcr.io`, and CI running vet, lint and the full test suite against PostgreSQL.
 

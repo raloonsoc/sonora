@@ -99,6 +99,9 @@ func NewRouter(subsonicHandler *Handler, streamHandler *streaming.Handler) *http
 	register("/rest/getScanStatus", subsonicHandler.GetScanStatusHandler)
 	register("/rest/startScan", subsonicHandler.StartScanHandler)
 
+	// Sonora additions outside the OpenSubsonic spec.
+	register("/rest/getWrapped", subsonicHandler.GetWrappedHandler)
+
 	for _, endpoint := range []string{
 		"/rest/getPodcasts",
 		"/rest/getNewestPodcasts",

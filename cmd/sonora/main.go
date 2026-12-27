@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+	_ "time/tzdata" // the alpine runtime image ships no zoneinfo
 
 	"github.com/raloonsoc/sonora/internal/auth"
 	"github.com/raloonsoc/sonora/internal/config"
