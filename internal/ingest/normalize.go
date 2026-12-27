@@ -12,6 +12,22 @@ import (
 // ErrVideoFile reports a container holding a real (non-attached_pic) video stream.
 var ErrVideoFile = errors.New("video stream present")
 
+// VideoFileError wraps ErrVideoFile with the file identity observed before
+// probing so callers do not cache a replacement file written mid-ingest.
+type VideoFileError struct {
+	Path    string
+	ModTime int64
+	Size    int64
+}
+
+func (e *VideoFileError) Error() string {
+	return fmt.Sprintf("ingest: skipping %s: %s", e.Path, ErrVideoFile)
+}
+
+func (e *VideoFileError) Unwrap() error {
+	return ErrVideoFile
+}
+
 func trackFromProbe(path string, output ffprobeOutput) (domain.Track, error) {
 	durationFloat, err := strconv.ParseFloat(output.Format.Duration, 64)
 	if err != nil {

@@ -87,10 +87,9 @@ func main() {
 	go func() {
 		for path := range processed {
 			if err := ingest.ProcessFile(context.Background(), path, queries, cfg.CoverArtDir); err != nil {
-				if errors.Is(err, ingest.ErrVideoFile) {
-					if info, statErr := os.Stat(path); statErr == nil {
-						scanStatus.MarkVideoSkipped(path, info.ModTime().UnixNano())
-					}
+				var videoErr *ingest.VideoFileError
+				if errors.As(err, &videoErr) {
+					scanStatus.MarkVideoSkipped(videoErr.Path, videoErr.ModTime, videoErr.Size)
 					slog.Info("ingest: skipping video file", "path", path)
 					continue
 				}

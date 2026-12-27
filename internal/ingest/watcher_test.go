@@ -469,7 +469,9 @@ func TestScanLibrary_SkipsVideoRejectedFileUntilModTimeChanges(t *testing.T) {
 	}
 
 	status := NewScanStatus()
-	status.MarkVideoSkipped(path, info.ModTime().UnixNano())
+	status.MarkVideoSkipped(path, info.ModTime().UnixNano(), info.Size())
+	// Deleted/renamed path should be pruned after the walk.
+	status.MarkVideoSkipped(filepath.Join(root, "deleted.mp4"), 123, 456)
 
 	processed := make(chan string, 1)
 	if err := scanLibrary(t.Context(), root, queries, processed, status); err != nil {
@@ -477,10 +479,39 @@ func TestScanLibrary_SkipsVideoRejectedFileUntilModTimeChanges(t *testing.T) {
 	}
 	select {
 	case got := <-processed:
-		t.Fatalf("skipped video file %q should not be resent while mtime is unchanged", got)
+		t.Fatalf("skipped video file %q should not be resent while mtime and size are unchanged", got)
 	default:
 	}
+	if status.hasSkippedVideo(filepath.Join(root, "deleted.mp4")) {
+		t.Error("expected deleted path to be pruned from skippedVideos")
+	}
 
+	// Same mtime, different size invalidates skip entry.
+	origTime := info.ModTime()
+	if err := os.WriteFile(path, []byte("different size audio"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, origTime, origTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := scanLibrary(t.Context(), root, queries, processed, status); err != nil {
+		t.Fatalf("scanLibrary after size change: %v", err)
+	}
+	select {
+	case got := <-processed:
+		if got != path {
+			t.Fatalf("processed = %q, want %q", got, path)
+		}
+	default:
+		t.Fatal("expected file to be reconsidered after size change")
+	}
+
+	// Re-mark and verify mtime change also invalidates skip entry.
+	info, err = os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status.MarkVideoSkipped(path, info.ModTime().UnixNano(), info.Size())
 	newTime := info.ModTime().Add(2 * time.Second)
 	if err := os.Chtimes(path, newTime, newTime); err != nil {
 		t.Fatal(err)
@@ -536,9 +567,21 @@ func TestProcessFile_VideoRejectionDeletesExistingTrack(t *testing.T) {
 	).CombinedOutput(); err != nil {
 		t.Fatalf("creating video mp4: %v: %s", err, out)
 	}
-	err := ProcessFile(ctx, path, queries, t.TempDir())
+	videoInfo, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = ProcessFile(ctx, path, queries, t.TempDir())
 	if !errors.Is(err, ErrVideoFile) {
 		t.Fatalf("ProcessFile err = %v, want ErrVideoFile", err)
+	}
+	var videoErr *VideoFileError
+	if !errors.As(err, &videoErr) {
+		t.Fatalf("ProcessFile err = %T, want *VideoFileError", err)
+	}
+	if videoErr.ModTime != videoInfo.ModTime().UnixNano() || videoErr.Size != videoInfo.Size() {
+		t.Errorf("VideoFileError identity = (%d, %d), want (%d, %d)",
+			videoErr.ModTime, videoErr.Size, videoInfo.ModTime().UnixNano(), videoInfo.Size())
 	}
 	if trackPaths(t, queries)[path] {
 		t.Error("existing track row should be deleted when replaced by a video file")

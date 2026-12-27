@@ -256,18 +256,22 @@ func TestWithChannelsAndFFmpegArgs(t *testing.T) {
 		}
 	})
 
-	t.Run("aac surround scales bitrate and sets layout filter", func(t *testing.T) {
+	t.Run("aac surround scales bitrate and only filters above 8 channels", func(t *testing.T) {
 		for ch, want := range map[int]string{4: "256k", 6: "384k", 8: "512k"} {
 			f := formatAAC.withChannels(ch)
 			if f.Bitrate != want {
 				t.Errorf("aac ch=%d: bitrate = %q, want %q", ch, f.Bitrate, want)
 			}
-			if !hasArgPair(f.ffmpegArgs(), "-af", aacSurroundLayoutFilter) {
-				t.Errorf("aac ch=%d: ffmpegArgs = %v, missing layout filter", ch, f.ffmpegArgs())
+			if hasArgPair(f.ffmpegArgs(), "-af", aacSurroundLayoutFilter) {
+				t.Errorf("aac ch=%d: ffmpegArgs = %v, should not apply layout filter for <=8ch", ch, f.ffmpegArgs())
 			}
 			if f.cacheKey() == formatAAC.cacheKey() {
 				t.Errorf("aac ch=%d: expected cacheKey to differ from stereo", ch)
 			}
+		}
+		f10 := formatAAC.withChannels(10)
+		if !hasArgPair(f10.ffmpegArgs(), "-af", aacSurroundLayoutFilter) {
+			t.Errorf("aac ch=10: ffmpegArgs = %v, missing layout filter", f10.ffmpegArgs())
 		}
 	})
 
@@ -349,26 +353,31 @@ func TestTranscodeSurroundLayouts(t *testing.T) {
 
 	dir := t.TempDir()
 	cases := []struct {
-		name     string
-		buildArg []string
-		srcCh    int
-		opusCh   int
-		aacCh    int
+		name      string
+		buildArg  []string
+		srcCh     int
+		opusCh    int
+		aacCh     int
+		aacLayout string
 	}{
-		{"2.1", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=2.1", "-c:a", "pcm_s16le"}, 3, 2, 3},
-		{"3.0", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=3.0", "-c:a", "pcm_s16le"}, 3, 3, 3},
-		{"4.0", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=4.0", "-c:a", "pcm_s16le"}, 4, 5, 4},
-		{"quad", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=quad", "-c:a", "pcm_s16le"}, 4, 4, 4},
-		{"5.0", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=5.0", "-c:a", "pcm_s16le"}, 5, 5, 5},
-		{"5.0_side", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=5.0(side)", "-c:a", "pcm_s16le"}, 5, 5, 5},
-		{"5.1", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=5.1", "-c:a", "pcm_s16le"}, 6, 6, 6},
-		{"5.1_side", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=5.1(side)", "-c:a", "pcm_s16le"}, 6, 6, 6},
-		{"6.1", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=6.1", "-c:a", "pcm_s16le"}, 7, 7, 7},
-		{"7.1", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=7.1", "-c:a", "pcm_s16le"}, 8, 8, 8},
-		{"10ch", []string{"-f", "lavfi", "-i", "anullsrc=r=48000:cl=10c:d=0.5", "-c:a", "pcm_s16le"}, 10, 6, 6},
-		{"16ch", []string{"-f", "lavfi", "-i", "anullsrc=r=48000:cl=16c:d=0.5", "-c:a", "pcm_s16le"}, 16, 8, 8},
-		{"ac3_5.1_side", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-filter_complex", "[0]asplit=6[a][b][c][d][e][f];[a][b][c][d][e][f]amerge=inputs=6,channelmap=channel_layout=5.1", "-c:a", "ac3"}, 6, 6, 6},
-		{"eac3_5.1_side", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-filter_complex", "[0]asplit=6[a][b][c][d][e][f];[a][b][c][d][e][f]amerge=inputs=6,channelmap=channel_layout=5.1", "-c:a", "eac3"}, 6, 6, 6},
+		{"2.1", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=2.1", "-c:a", "pcm_s16le"}, 3, 2, 3, "2.1"},
+		{"3.0", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=3.0", "-c:a", "pcm_s16le"}, 3, 3, 3, "3.0"},
+		{"3.1", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=3.1", "-c:a", "pcm_s16le"}, 4, 3, 4, "3.1"},
+		{"4.0", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=4.0", "-c:a", "pcm_s16le"}, 4, 5, 4, "4.0"},
+		{"4.1", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=4.1", "-c:a", "pcm_s16le"}, 5, 6, 5, "4.1"},
+		{"quad", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=quad", "-c:a", "pcm_s16le"}, 4, 4, 4, "quad"},
+		{"5.0", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=5.0", "-c:a", "pcm_s16le"}, 5, 5, 5, "5.0"},
+		{"5.0_side", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=5.0(side)", "-c:a", "pcm_s16le"}, 5, 5, 5, "5.0"},
+		{"5.1", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=5.1", "-c:a", "pcm_s16le"}, 6, 6, 6, "5.1"},
+		{"5.1_side", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=5.1(side)", "-c:a", "pcm_s16le"}, 6, 6, 6, "5.1"},
+		{"6.1", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=6.1", "-c:a", "pcm_s16le"}, 7, 7, 7, "6.1(back)"},
+		{"6.1_back", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=6.1(back)", "-c:a", "pcm_s16le"}, 7, 8, 7, "6.1(back)"},
+		{"7.1", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=7.1", "-c:a", "pcm_s16le"}, 8, 8, 8, "7.1"},
+		{"7.1_wide", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-af", "aformat=channel_layouts=7.1(wide)", "-c:a", "pcm_s16le"}, 8, 6, 8, "7.1(wide)"},
+		{"10ch", []string{"-f", "lavfi", "-i", "anullsrc=r=48000:cl=10c:d=0.5", "-c:a", "pcm_s16le"}, 10, 6, 6, "5.1"},
+		{"16ch", []string{"-f", "lavfi", "-i", "anullsrc=r=48000:cl=16c:d=0.5", "-c:a", "pcm_s16le"}, 16, 8, 8, "7.1"},
+		{"ac3_5.1_side", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-filter_complex", "[0]asplit=6[a][b][c][d][e][f];[a][b][c][d][e][f]amerge=inputs=6,channelmap=channel_layout=5.1", "-c:a", "ac3"}, 6, 6, 6, "5.1"},
+		{"eac3_5.1_side", []string{"-f", "lavfi", "-i", "sine=f=440:d=0.5", "-filter_complex", "[0]asplit=6[a][b][c][d][e][f];[a][b][c][d][e][f]amerge=inputs=6,channelmap=channel_layout=5.1", "-c:a", "eac3"}, 6, 6, 6, "5.1"},
 	}
 
 	for _, tc := range cases {
@@ -399,8 +408,8 @@ func TestTranscodeSurroundLayouts(t *testing.T) {
 			if err := Transcode(context.Background(), src, aacDest, formatAAC.withChannels(tc.srcCh)); err != nil {
 				t.Fatalf("aac transcode %s: %v", tc.name, err)
 			}
-			if ch, layout := probeChannels(t, aacDest); ch != tc.aacCh {
-				t.Errorf("aac %s: channels = %d (%s), want %d", tc.name, ch, layout, tc.aacCh)
+			if ch, layout := probeChannels(t, aacDest); ch != tc.aacCh || layout != tc.aacLayout {
+				t.Errorf("aac %s: got (%d, %q), want (%d, %q)", tc.name, ch, layout, tc.aacCh, tc.aacLayout)
 			}
 		})
 	}

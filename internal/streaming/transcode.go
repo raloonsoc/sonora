@@ -150,9 +150,13 @@ func (f TranscodeFormat) withChannels(channels int) TranscodeFormat {
 		f.Bitrate = strconv.Itoa(surroundBitrateKbps(channels, 192, 256, 384)) + "k"
 		f.CodecArgs = append(slices.Clone(f.CodecArgs), "-mapping_family", "1", "-af", opusSurroundLayoutFilter)
 	case "aac":
-		// AAC needs ~64 kbps/ch for surround transparency.
+		// AAC needs ~64 kbps/ch for surround transparency. Native aac handles
+		// standard layouts up to 8 channels directly; only >8-channel layouts
+		// (e.g. 5.1.4, 9.1.6) fail without remapping.
 		f.Bitrate = strconv.Itoa(surroundBitrateKbps(channels, 256, 384, 512)) + "k"
-		f.CodecArgs = append(slices.Clone(f.CodecArgs), "-af", aacSurroundLayoutFilter)
+		if channels > 8 {
+			f.CodecArgs = append(slices.Clone(f.CodecArgs), "-af", aacSurroundLayoutFilter)
+		}
 	case "libmp3lame":
 		// MP3 is limited to 2 channels; downmix explicitly rather than
 		// relying on ffmpeg's silent default.

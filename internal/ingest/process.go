@@ -39,12 +39,12 @@ func ProcessFile(ctx context.Context, path string, queries *sqlc.Queries, coverA
 		if errors.Is(err, ErrVideoFile) {
 			if albumID, delErr := queries.DeleteTrackByPath(ctx, path); delErr == nil {
 				if cleanErr := queries.DeleteAlbumsWithoutTracks(ctx, []pgtype.UUID{albumID}); cleanErr != nil {
-					slog.Warn("ingest: removing empty album after video rejection failed", "path", path, "error", cleanErr)
+					return fmt.Errorf("ingest: removing empty album after video rejection of %s: %w", path, cleanErr)
 				}
 			} else if !errors.Is(delErr, pgx.ErrNoRows) {
-				slog.Warn("ingest: deleting video track row failed", "path", path, "error", delErr)
+				return fmt.Errorf("ingest: deleting video track row %s: %w", path, delErr)
 			}
-			return err
+			return &VideoFileError{Path: path, ModTime: modTime, Size: sizeBytes}
 		}
 		return fmt.Errorf("ingest: normalizing %s: %w", path, err)
 	}

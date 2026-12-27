@@ -18,7 +18,9 @@ type loudnormResult struct {
 }
 
 func loudnormAnalyze(path string) (loudnormResult, error) {
-	cmd := exec.Command("ffmpeg", "-i", path, "-af", "loudnorm=print_format=json", "-f", "null", "-")
+	// -map 0:a:0 keeps ReplayGain analysis on the same first audio stream as
+	// ingest and transcoding in multi-track containers.
+	cmd := exec.Command("ffmpeg", "-i", path, "-map", "0:a:0", "-vn", "-af", "loudnorm=print_format=json", "-f", "null", "-")
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return loudnormResult{}, fmt.Errorf("ingest: running ffmpeg loudnorm: %w", err)

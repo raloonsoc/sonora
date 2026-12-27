@@ -41,7 +41,7 @@ It is written in Go and ships as a single static binary, backed by PostgreSQL. N
 
 - **Bit-perfect passthrough** for FLAC and original files up to 48 kHz.
 - **On-demand transcoding** for hi-res sources (> 48 kHz) or when the client sets `maxBitRate` below the source bitrate: Opus 128k by default, AAC 192k in fragmented MP4, or MP3 192k (capped to `maxBitRate`, minimum 32k).
-- **Multichannel and spatial audio** preserved with channel-aware transcode bitrates (Opus 256k/384k, AAC 384k/512k for 5.1/7.1) and AC-3/E-AC-3 passthrough inside `.mp4`, `.m4a` and `.mka` for Atmos-capable clients; spatial rendering (head tracking, binaural) is done by the client or OS.
+- **Multichannel and spatial audio** passed through untouched when possible (the only way Atmos object metadata is preserved). When transcoding is required, up to 7.1 is kept where the codec supports the layout and otherwise remapped to the nearest supported layout (Opus maps 2.1 to stereo and reduces unsupported or >8ch layouts; MP3 is always stereo). Re-encoding drops Atmos object metadata, and spatial rendering (head tracking, binaural) is done by the client or OS.
 - **Seeking and resuming** through HTTP Range requests on every stream.
 - **ReplayGain analysis** (EBU R128) at ingest time.
 
