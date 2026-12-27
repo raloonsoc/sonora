@@ -27,6 +27,16 @@ func (q *Queries) CreateTrackArtist(ctx context.Context, arg CreateTrackArtistPa
 	return err
 }
 
+const deleteTrackArtistsByTrack = `-- name: DeleteTrackArtistsByTrack :exec
+DELETE FROM track_artists
+WHERE track_id = $1
+`
+
+func (q *Queries) DeleteTrackArtistsByTrack(ctx context.Context, trackID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteTrackArtistsByTrack, trackID)
+	return err
+}
+
 const listArtistsByTrack = `-- name: ListArtistsByTrack :many
 SELECT artists.id, artists.name, artists.image_url, artists.image_checked_at, artists.deezer_id
 FROM artists
@@ -106,7 +116,7 @@ func (q *Queries) ListArtistsByTrackIDs(ctx context.Context, dollar_1 []pgtype.U
 }
 
 const listTracksByArtistIDIncludingFeatured = `-- name: ListTracksByArtistIDIncludingFeatured :many
-SELECT DISTINCT tracks.id, tracks.title, tracks.album_id, tracks.artist_id, tracks.genre, tracks.track_number, tracks.disc_number, tracks.duration_seconds, tracks.path, tracks.format, tracks.replay_gain_track_db, tracks.bit_depth, tracks.sample_rate, tracks.channels, tracks.play_count, tracks.last_played_at, tracks.bit_rate, tracks.size_bytes, tracks.fingerprint
+SELECT DISTINCT tracks.id, tracks.title, tracks.album_id, tracks.artist_id, tracks.genre, tracks.track_number, tracks.disc_number, tracks.duration_seconds, tracks.path, tracks.format, tracks.replay_gain_track_db, tracks.bit_depth, tracks.sample_rate, tracks.channels, tracks.play_count, tracks.last_played_at, tracks.bit_rate, tracks.size_bytes, tracks.fingerprint, tracks.file_mod_time
 FROM tracks
 JOIN track_artists ON track_artists.track_id = tracks.id
 WHERE track_artists.artist_id = $1
@@ -142,6 +152,7 @@ func (q *Queries) ListTracksByArtistIDIncludingFeatured(ctx context.Context, art
 			&i.BitRate,
 			&i.SizeBytes,
 			&i.Fingerprint,
+			&i.FileModTime,
 		); err != nil {
 			return nil, err
 		}

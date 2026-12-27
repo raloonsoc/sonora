@@ -139,6 +139,7 @@ type Track struct {
 	BitRate           int32              `json:"bit_rate"`
 	SizeBytes         int64              `json:"size_bytes"`
 	Fingerprint       string             `json:"fingerprint"`
+	FileModTime       pgtype.Int8        `json:"file_mod_time"`
 }
 
 type TrackArtist struct {

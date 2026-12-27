@@ -2,16 +2,33 @@ package ingest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"math"
+	"os"
 	"path/filepath"
 	"strconv"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/raloonsoc/sonora/internal/db/sqlc"
 )
 
+// incompleteModTime marks a track whose ingest has not finished. No real file
+// has this mtime, so the next scan always retries it.
+const incompleteModTime = math.MinInt64
+
 func ProcessFile(ctx context.Context, path string, queries *sqlc.Queries, coverArtDir string) error {
+	// Stat before probing so a write that lands during ingest leaves a newer
+	// mtime/size on disk for the next scan to pick up.
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("ingest: statting %s: %w", path, err)
+	}
+	modTime := info.ModTime().UnixNano()
+	sizeBytes := info.Size()
+
 	output, err := probeFile(path)
 	if err != nil {
 		return fmt.Errorf("ingest: processing %s: %w", path, err)
@@ -21,6 +38,7 @@ func ProcessFile(ctx context.Context, path string, queries *sqlc.Queries, coverA
 	if err != nil {
 		return fmt.Errorf("ingest: normalizing %s: %w", path, err)
 	}
+	track.SizeBytes = sizeBytes
 
 	artistName := output.Format.Tags["artist"]
 	if artistName == "" {
@@ -30,7 +48,12 @@ func ProcessFile(ctx context.Context, path string, queries *sqlc.Queries, coverA
 	artistNames := SplitArtistNames(artistName)
 
 	var trackArtists []sqlc.Artist
+	linked := make(map[string]bool, len(artistNames))
 	for _, name := range artistNames {
+		if linked[name] {
+			continue
+		}
+		linked[name] = true
 		trackArtist, err := queries.GetArtistByName(ctx, name)
 		if err != nil {
 			trackArtist, err = queries.CreateArtist(ctx, name)
@@ -40,12 +63,12 @@ func ProcessFile(ctx context.Context, path string, queries *sqlc.Queries, coverA
 		}
 		trackArtists = append(trackArtists, trackArtist)
 	}
+	if len(trackArtists) == 0 {
+		return fmt.Errorf("ingest: %s has no usable name in artist tag %q", path, artistName)
+	}
 
 	albumArtistTag := output.Format.Tags["album_artist"]
-	albumArtistName := albumArtistTag
-	if albumArtistName == "" {
-		albumArtistName = artistName
-	}
+	albumArtistName := effectiveAlbumArtist(output.Format.Tags)
 
 	albumArtist, err := queries.GetArtistByName(ctx, albumArtistName)
 	if err != nil {
@@ -68,6 +91,14 @@ func ProcessFile(ctx context.Context, path string, queries *sqlc.Queries, coverA
 		}
 	}
 
+	var existingTrack *sqlc.Track
+	prevTrack, err := queries.GetTrackByPath(ctx, path)
+	if err == nil {
+		existingTrack = &prevTrack
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("ingest: looking up track %s: %w", path, err)
+	}
+
 	album, err := queries.GetAlbumByTitleAndArtist(ctx, sqlc.GetAlbumByTitleAndArtistParams{
 		Title:    albumTitle,
 		ArtistID: albumArtist.ID,
@@ -77,12 +108,21 @@ func ProcessFile(ctx context.Context, path string, queries *sqlc.Queries, coverA
 	// the same directory with the same album title and year are treated as
 	// one album. Some taggers copy each track's artist into album_artist,
 	// which carries no album-level information, so it is treated as missing.
-	if err != nil && (albumArtistTag == "" || albumArtistTag == artistName) {
+	noAlbumArtist := albumArtistTag == "" || albumArtistTag == artistName
+	if err != nil && noAlbumArtist {
 		album, err = queries.GetAlbumByTitleInDirectory(ctx, sqlc.GetAlbumByTitleInDirectoryParams{
 			Title:       albumTitle,
 			Dir:         filepath.Dir(path),
 			ReleaseYear: releaseYear,
 		})
+	}
+	// Keep the track's current album if its title matches so correcting the
+	// year on a various-artists folder updates the album instead of splitting it.
+	if err != nil && noAlbumArtist && existingTrack != nil {
+		if prevAlbum, prevErr := queries.GetAlbum(ctx, existingTrack.AlbumID); prevErr == nil && prevAlbum.Title == albumTitle {
+			album = prevAlbum
+			err = nil
+		}
 	}
 	if err != nil {
 		album, err = queries.CreateAlbum(ctx, sqlc.CreateAlbumParams{
@@ -94,6 +134,14 @@ func ProcessFile(ctx context.Context, path string, queries *sqlc.Queries, coverA
 		if err != nil {
 			return fmt.Errorf("ingest: creating album %q: %w", albumTitle, err)
 		}
+	} else if existingTrack != nil && releaseYear.Valid && (!album.ReleaseYear.Valid || album.ReleaseYear.Int32 != releaseYear.Int32) {
+		if err := queries.UpdateAlbumReleaseYear(ctx, sqlc.UpdateAlbumReleaseYearParams{
+			ID:          album.ID,
+			ReleaseYear: releaseYear,
+		}); err != nil {
+			return fmt.Errorf("ingest: updating release year of album %q: %w", albumTitle, err)
+		}
+		album.ReleaseYear = releaseYear
 	}
 
 	var replayGain *float64
@@ -137,11 +185,14 @@ func ProcessFile(ctx context.Context, path string, queries *sqlc.Queries, coverA
 		slog.Warn("ingest: fingerprinting failed", "path", path, "error", err)
 		fingerprint = ""
 	} else if fingerprint != "" {
-		if existing, err := queries.GetTrackByFingerprint(ctx, fingerprint); err == nil {
+		if existing, err := queries.GetTrackByFingerprint(ctx, sqlc.GetTrackByFingerprintParams{
+			Fingerprint: fingerprint,
+			ExcludePath: path,
+		}); err == nil {
 			slog.Warn("ingest: possible duplicate track detected", "path", path, "duplicated_of", existing.Path)
 		}
 	}
-	createdTrack, err := queries.CreateTrack(ctx, sqlc.CreateTrackParams{
+	upsertedTrack, err := queries.UpsertTrack(ctx, sqlc.UpsertTrackParams{
 		Title:             track.Title,
 		AlbumID:           album.ID,
 		ArtistID:          trackArtists[0].ID,
@@ -158,15 +209,20 @@ func ProcessFile(ctx context.Context, path string, queries *sqlc.Queries, coverA
 		BitRate:           int32(track.BitRate),
 		SizeBytes:         track.SizeBytes,
 		Fingerprint:       fingerprint,
+		FileModTime:       pgtype.Int8{Int64: incompleteModTime, Valid: true},
 	})
 
 	if err != nil {
-		return fmt.Errorf("ingest: creating track %s: %w", path, err)
+		return fmt.Errorf("ingest: upserting track %s: %w", path, err)
+	}
+
+	if err := queries.DeleteTrackArtistsByTrack(ctx, upsertedTrack.ID); err != nil {
+		return fmt.Errorf("ingest: clearing artists for track %s: %w", path, err)
 	}
 
 	for i, a := range trackArtists {
 		if err := queries.CreateTrackArtist(ctx, sqlc.CreateTrackArtistParams{
-			TrackID:  createdTrack.ID,
+			TrackID:  upsertedTrack.ID,
 			ArtistID: a.ID,
 			Position: int32(i),
 		}); err != nil {
@@ -180,6 +236,131 @@ func ProcessFile(ctx context.Context, path string, queries *sqlc.Queries, coverA
 		}
 	}
 
+	if existingTrack != nil && existingTrack.FileModTime.Valid && existingTrack.FileModTime.Int64 == incompleteModTime {
+		// The interrupted attempt may already have moved the track, so the
+		// album it left behind is no longer known.
+		if err := queries.DeleteAllAlbumsWithoutTracks(ctx); err != nil {
+			return fmt.Errorf("ingest: removing empty albums: %w", err)
+		}
+	} else if existingTrack != nil && existingTrack.AlbumID != album.ID {
+		if err := queries.DeleteAlbumsWithoutTracks(ctx, []pgtype.UUID{existingTrack.AlbumID}); err != nil {
+			return fmt.Errorf("ingest: removing empty album: %w", err)
+		}
+		if err := refreshAlbumArtist(ctx, queries, existingTrack.AlbumID); err != nil {
+			return fmt.Errorf("ingest: refreshing artist of previous album: %w", err)
+		}
+	}
+
+	// Write the real mtime only after every step succeeded so a failure
+	// leaves incompleteModTime behind and the next scan retries the file.
+	if err := queries.SetTrackFileModTime(ctx, sqlc.SetTrackFileModTimeParams{
+		Path:        path,
+		FileModTime: pgtype.Int8{Int64: modTime, Valid: true},
+	}); err != nil {
+		return fmt.Errorf("ingest: recording mod time for %s: %w", path, err)
+	}
+
+	return nil
+}
+
+func effectiveAlbumArtist(tags map[string]string) string {
+	if aa := tags["album_artist"]; aa != "" {
+		return aa
+	}
+	return tags["artist"]
+}
+
+func refreshAlbumArtist(ctx context.Context, queries *sqlc.Queries, albumID pgtype.UUID) error {
+	album, err := queries.GetAlbum(ctx, albumID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("looking up album: %w", err)
+	}
+
+	tracks, err := queries.ListTracksByAlbum(ctx, albumID)
+	if err != nil {
+		return fmt.Errorf("listing tracks: %w", err)
+	}
+	if len(tracks) == 0 {
+		return nil
+	}
+	for _, tr := range tracks {
+		if tr.ArtistID == album.ArtistID {
+			return nil
+		}
+	}
+
+	albumArtist, err := queries.GetArtist(ctx, album.ArtistID)
+	if err != nil {
+		return fmt.Errorf("looking up album artist: %w", err)
+	}
+	names := make(map[string]bool)
+	explicit := false
+	for _, tr := range tracks {
+		// A file changed since its last ingest no longer matches its stored
+		// track. Its own re-ingest settles this album again.
+		info, err := os.Stat(tr.Path)
+		if err != nil || info.Size() != tr.SizeBytes ||
+			(tr.FileModTime.Valid && info.ModTime().UnixNano() != tr.FileModTime.Int64) {
+			return nil
+		}
+		output, err := probeFile(tr.Path)
+		if err != nil {
+			// Can't tell whether the album artist still comes from this file.
+			return nil
+		}
+		tags := output.Format.Tags
+		name := effectiveAlbumArtist(tags)
+		if name == "" || name == albumArtist.Name {
+			return nil
+		}
+		names[name] = true
+		explicit = explicit || name != tags["artist"]
+	}
+
+	var artistID pgtype.UUID
+	if len(names) == 1 {
+		for name := range names {
+			artist, err := queries.GetArtistByName(ctx, name)
+			if errors.Is(err, pgx.ErrNoRows) {
+				// The file was retagged after the check above.
+				return nil
+			}
+			if err != nil {
+				return fmt.Errorf("looking up artist %q: %w", name, err)
+			}
+			artistID = artist.ID
+		}
+	} else if explicit {
+		// Conflicting album_artist tags give no better answer than the current one.
+		return nil
+	} else {
+		artistID, err = queries.GetMostFrequentAlbumTrackArtist(ctx, albumID)
+		if err != nil {
+			return fmt.Errorf("looking up most frequent artist: %w", err)
+		}
+	}
+
+	// Ingest looks albums up by title and artist, so a second album with the
+	// same pair would be ambiguous; join the existing one instead.
+	same, err := queries.GetAlbumByTitleAndArtist(ctx, sqlc.GetAlbumByTitleAndArtistParams{Title: album.Title, ArtistID: artistID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		if err := queries.UpdateAlbumArtist(ctx, sqlc.UpdateAlbumArtistParams{ID: albumID, ArtistID: artistID}); err != nil {
+			return fmt.Errorf("setting album artist: %w", err)
+		}
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("looking up album with the same title and artist: %w", err)
+	}
+	if err := queries.MoveAlbumContents(ctx, sqlc.MoveAlbumContentsParams{FromAlbumID: albumID, ToAlbumID: same.ID}); err != nil {
+		return fmt.Errorf("merging into album with the same title and artist: %w", err)
+	}
+	if err := queries.DeleteAlbumsWithoutTracks(ctx, []pgtype.UUID{albumID}); err != nil {
+		return fmt.Errorf("removing merged album: %w", err)
+	}
 	return nil
 }
 

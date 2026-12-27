@@ -198,7 +198,7 @@ deduped AS (
     FROM candidates
     ORDER BY track_id, entry_position, item_position, disc_number, track_number
 )
-SELECT tracks.id, tracks.title, tracks.album_id, tracks.artist_id, tracks.genre, tracks.track_number, tracks.disc_number, tracks.duration_seconds, tracks.path, tracks.format, tracks.replay_gain_track_db, tracks.bit_depth, tracks.sample_rate, tracks.channels, tracks.play_count, tracks.last_played_at, tracks.bit_rate, tracks.size_bytes, tracks.fingerprint
+SELECT tracks.id, tracks.title, tracks.album_id, tracks.artist_id, tracks.genre, tracks.track_number, tracks.disc_number, tracks.duration_seconds, tracks.path, tracks.format, tracks.replay_gain_track_db, tracks.bit_depth, tracks.sample_rate, tracks.channels, tracks.play_count, tracks.last_played_at, tracks.bit_rate, tracks.size_bytes, tracks.fingerprint, tracks.file_mod_time
 FROM deduped
 JOIN tracks ON tracks.id = deduped.track_id
 ORDER BY deduped.entry_position, deduped.disc_number, deduped.track_number, deduped.item_position
@@ -233,6 +233,7 @@ func (q *Queries) ListShareTracks(ctx context.Context, shareID pgtype.UUID) ([]T
 			&i.BitRate,
 			&i.SizeBytes,
 			&i.Fingerprint,
+			&i.FileModTime,
 		); err != nil {
 			return nil, err
 		}

@@ -120,20 +120,47 @@ func (q *Queries) ListPlaylistsByOwner(ctx context.Context, ownerID pgtype.UUID)
 }
 
 const updatePlaylist = `-- name: UpdatePlaylist :one
+WITH ordered AS (
+    SELECT position, ROW_NUMBER() OVER (ORDER BY position) - 1 AS idx
+    FROM playlist_tracks
+    WHERE playlist_id = $3
+),
+removed AS (
+    DELETE FROM playlist_tracks
+    WHERE playlist_id = $3
+      AND position IN (SELECT ordered.position FROM ordered WHERE ordered.idx = ANY($4::int[]))
+),
+added AS (
+    INSERT INTO playlist_tracks (playlist_id, track_id, position)
+    SELECT $3, song.id, (SELECT COALESCE(MAX(position), -1) FROM playlist_tracks WHERE playlist_id = $3) + song.ord::int
+    FROM unnest($5::uuid[]) WITH ORDINALITY AS song(id, ord)
+)
 UPDATE playlists
-SET name = $2, public = $3, updated_at = now()
-WHERE id = $1
+SET name = COALESCE($1, name),
+    public = COALESCE($2, public),
+    updated_at = now()
+WHERE playlists.id = $3
 RETURNING id, name, owner_id, public, created_at, updated_at
 `
 
 type UpdatePlaylistParams struct {
-	ID     pgtype.UUID `json:"id"`
-	Name   string      `json:"name"`
-	Public bool        `json:"public"`
+	Name          pgtype.Text   `json:"name"`
+	Public        pgtype.Bool   `json:"public"`
+	ID            pgtype.UUID   `json:"id"`
+	RemoveIndexes []int32       `json:"remove_indexes"`
+	AddTrackIds   []pgtype.UUID `json:"add_track_ids"`
 }
 
+// Positions may have gaps because deleting a track cascades, so indexes are
+// ordinals; one statement so a failed insert leaves the playlist untouched.
 func (q *Queries) UpdatePlaylist(ctx context.Context, arg UpdatePlaylistParams) (Playlist, error) {
-	row := q.db.QueryRow(ctx, updatePlaylist, arg.ID, arg.Name, arg.Public)
+	row := q.db.QueryRow(ctx, updatePlaylist,
+		arg.Name,
+		arg.Public,
+		arg.ID,
+		arg.RemoveIndexes,
+		arg.AddTrackIds,
+	)
 	var i Playlist
 	err := row.Scan(
 		&i.ID,

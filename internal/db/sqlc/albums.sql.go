@@ -11,6 +11,38 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countAlbumsByArtistIDs = `-- name: CountAlbumsByArtistIDs :many
+SELECT artist_id, COUNT(*)::int AS album_count
+FROM albums
+WHERE artist_id = ANY($1::uuid[])
+GROUP BY artist_id
+`
+
+type CountAlbumsByArtistIDsRow struct {
+	ArtistID   pgtype.UUID `json:"artist_id"`
+	AlbumCount int32       `json:"album_count"`
+}
+
+func (q *Queries) CountAlbumsByArtistIDs(ctx context.Context, dollar_1 []pgtype.UUID) ([]CountAlbumsByArtistIDsRow, error) {
+	rows, err := q.db.Query(ctx, countAlbumsByArtistIDs, dollar_1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountAlbumsByArtistIDsRow
+	for rows.Next() {
+		var i CountAlbumsByArtistIDsRow
+		if err := rows.Scan(&i.ArtistID, &i.AlbumCount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const createAlbum = `-- name: CreateAlbum :one
 INSERT INTO albums (title, artist_id, release_year, cover_art_path)
 VALUES ($1, $2, $3, $4)
@@ -61,6 +93,16 @@ WHERE albums.id = ANY($1::uuid[])
 
 func (q *Queries) DeleteAlbumsWithoutTracks(ctx context.Context, ids []pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, deleteAlbumsWithoutTracks, ids)
+	return err
+}
+
+const deleteAllAlbumsWithoutTracks = `-- name: DeleteAllAlbumsWithoutTracks :exec
+DELETE FROM albums
+WHERE NOT EXISTS (SELECT 1 FROM tracks WHERE tracks.album_id = albums.id)
+`
+
+func (q *Queries) DeleteAllAlbumsWithoutTracks(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, deleteAllAlbumsWithoutTracks)
 	return err
 }
 
@@ -948,6 +990,30 @@ func (q *Queries) ListAlbumsStarred(ctx context.Context, arg ListAlbumsStarredPa
 	return items, nil
 }
 
+const moveAlbumContents = `-- name: MoveAlbumContents :exec
+WITH moved AS (
+    UPDATE tracks
+    SET album_id = $1
+    WHERE album_id = $2
+)
+UPDATE albums
+SET cover_art_path = CASE WHEN albums.cover_art_path = '' THEN source.cover_art_path ELSE albums.cover_art_path END,
+    release_year = COALESCE(albums.release_year, source.release_year)
+FROM albums AS source
+WHERE albums.id = $1
+  AND source.id = $2
+`
+
+type MoveAlbumContentsParams struct {
+	ToAlbumID   pgtype.UUID `json:"to_album_id"`
+	FromAlbumID pgtype.UUID `json:"from_album_id"`
+}
+
+func (q *Queries) MoveAlbumContents(ctx context.Context, arg MoveAlbumContentsParams) error {
+	_, err := q.db.Exec(ctx, moveAlbumContents, arg.ToAlbumID, arg.FromAlbumID)
+	return err
+}
+
 const searchAlbums = `-- name: SearchAlbums :many
 SELECT DISTINCT albums.id, albums.title, albums.artist_id, albums.release_year, albums.cover_art_path, albums.created_at FROM albums
 JOIN artists ON artists.id = albums.artist_id
@@ -1009,6 +1075,22 @@ func (q *Queries) SetAlbumArtistToMostFrequent(ctx context.Context, id pgtype.UU
 	return err
 }
 
+const updateAlbumArtist = `-- name: UpdateAlbumArtist :exec
+UPDATE albums
+SET artist_id = $2
+WHERE id = $1
+`
+
+type UpdateAlbumArtistParams struct {
+	ID       pgtype.UUID `json:"id"`
+	ArtistID pgtype.UUID `json:"artist_id"`
+}
+
+func (q *Queries) UpdateAlbumArtist(ctx context.Context, arg UpdateAlbumArtistParams) error {
+	_, err := q.db.Exec(ctx, updateAlbumArtist, arg.ID, arg.ArtistID)
+	return err
+}
+
 const updateAlbumCoverArt = `-- name: UpdateAlbumCoverArt :exec
 UPDATE albums
 SET cover_art_path = $2
@@ -1022,5 +1104,21 @@ type UpdateAlbumCoverArtParams struct {
 
 func (q *Queries) UpdateAlbumCoverArt(ctx context.Context, arg UpdateAlbumCoverArtParams) error {
 	_, err := q.db.Exec(ctx, updateAlbumCoverArt, arg.ID, arg.CoverArtPath)
+	return err
+}
+
+const updateAlbumReleaseYear = `-- name: UpdateAlbumReleaseYear :exec
+UPDATE albums
+SET release_year = $2
+WHERE id = $1
+`
+
+type UpdateAlbumReleaseYearParams struct {
+	ID          pgtype.UUID `json:"id"`
+	ReleaseYear pgtype.Int4 `json:"release_year"`
+}
+
+func (q *Queries) UpdateAlbumReleaseYear(ctx context.Context, arg UpdateAlbumReleaseYearParams) error {
+	_, err := q.db.Exec(ctx, updateAlbumReleaseYear, arg.ID, arg.ReleaseYear)
 	return err
 }

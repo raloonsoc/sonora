@@ -8,10 +8,15 @@ WHERE path = $1;
 
 -- name: GetTrackByFingerprint :one
 SELECT * FROM tracks
-WHERE md5(fingerprint) = md5(sqlc.arg(fingerprint)::text) AND fingerprint != '';
+WHERE md5(fingerprint) = md5(sqlc.arg(fingerprint)::text)
+  AND fingerprint != ''
+  AND path != sqlc.arg(exclude_path)::text;
 
 -- name: ListTrackPaths :many
 SELECT path FROM tracks;
+
+-- name: ListTracksForScan :many
+SELECT path, size_bytes, file_mod_time FROM tracks;
 
 -- name: ListTracksByIDs :many
 SELECT * FROM tracks
@@ -65,14 +70,69 @@ VALUES (
 )
 RETURNING *;
 
+-- name: UpsertTrack :one
+INSERT INTO tracks (
+    title, album_id, artist_id, genre, track_number, disc_number,
+    duration_seconds, path, format, replay_gain_track_db,
+    bit_depth, sample_rate, channels, bit_rate, size_bytes, fingerprint,
+    file_mod_time
+)
+VALUES (
+    $1, $2, $3, $4, $5, $6,
+    $7, $8, $9, $10,
+    $11, $12, $13, $14, $15, $16,
+    $17
+)
+ON CONFLICT (path) DO UPDATE SET
+    title = EXCLUDED.title,
+    album_id = EXCLUDED.album_id,
+    artist_id = EXCLUDED.artist_id,
+    genre = EXCLUDED.genre,
+    track_number = EXCLUDED.track_number,
+    disc_number = EXCLUDED.disc_number,
+    duration_seconds = EXCLUDED.duration_seconds,
+    format = EXCLUDED.format,
+    replay_gain_track_db = EXCLUDED.replay_gain_track_db,
+    bit_depth = EXCLUDED.bit_depth,
+    sample_rate = EXCLUDED.sample_rate,
+    channels = EXCLUDED.channels,
+    bit_rate = EXCLUDED.bit_rate,
+    size_bytes = EXCLUDED.size_bytes,
+    fingerprint = EXCLUDED.fingerprint,
+    file_mod_time = EXCLUDED.file_mod_time
+RETURNING *;
+
+-- name: SetTrackFileModTime :exec
+UPDATE tracks
+SET file_mod_time = $2
+WHERE path = $1;
+
+-- name: GetMostFrequentAlbumTrackArtist :one
+SELECT artist_id FROM tracks
+WHERE album_id = $1
+GROUP BY artist_id
+ORDER BY COUNT(*) DESC, MIN(disc_number * 10000 + track_number)
+LIMIT 1;
+
 -- name: DeleteTrack :exec
 DELETE FROM tracks
 WHERE id = $1;
 
 -- name: DeleteTrackByPath :one
-DELETE FROM tracks
-WHERE path = $1
-RETURNING album_id;
+WITH deleted AS (
+    DELETE FROM tracks
+    WHERE path = $1
+    RETURNING id, album_id
+),
+bumped AS (
+    UPDATE playlists
+    SET updated_at = now()
+    WHERE id IN (
+        SELECT playlist_id FROM playlist_tracks
+        WHERE track_id IN (SELECT id FROM deleted)
+    )
+)
+SELECT album_id FROM deleted;
 
 -- name: ScrobbleTrack :exec
 UPDATE tracks

@@ -41,3 +41,14 @@ func TestReplayGainFromLoudnorm_InvalidInput(t *testing.T) {
 		t.Fatal("expected error for invalid input_i, got nil")
 	}
 }
+
+func TestReplayGainFromLoudnorm_NonFiniteInput(t *testing.T) {
+	for _, value := range []string{"-inf", "+inf", "inf", "NaN"} {
+		t.Run(value, func(t *testing.T) {
+			gain, err := replayGainFromLoudnorm(loudnormResult{InputI: value})
+			if err == nil {
+				t.Fatalf("input_i=%q: got gain %v, want error", value, gain)
+			}
+		})
+	}
+}

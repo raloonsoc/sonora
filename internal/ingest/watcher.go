@@ -103,13 +103,15 @@ func scanLibrary(ctx context.Context, path string, queries *sqlc.Queries, proces
 	status.SetScanning(true)
 	defer status.SetScanning(false)
 
-	paths, err := queries.ListTrackPaths(ctx)
+	tracks, err := queries.ListTracksForScan(ctx)
 	if err != nil {
-		return fmt.Errorf("ingest: listing track paths %s: %w", path, err)
+		return fmt.Errorf("ingest: listing tracks %s: %w", path, err)
 	}
-	pathRoute := make(map[string]bool, len(paths))
-	for _, p := range paths {
-		pathRoute[p] = true
+	known := make(map[string]sqlc.ListTracksForScanRow, len(tracks))
+	paths := make([]string, len(tracks))
+	for i, tr := range tracks {
+		known[tr.Path] = tr
+		paths[i] = tr.Path
 	}
 
 	status.SetCount(0)
@@ -128,8 +130,29 @@ func scanLibrary(ctx context.Context, path string, queries *sqlc.Queries, proces
 		scanned++
 		seen[p] = true
 		status.SetCount(scanned)
-		if pathRoute[p] {
-			return nil //exists in db
+		if row, exists := known[p]; exists {
+			// os.Stat follows symlinks so changes to symlink targets are detected.
+			info, err := os.Stat(p)
+			if err != nil {
+				slog.Warn("ingest: statting track failed", "path", p, "error", err)
+				return nil
+			}
+			modTime := info.ModTime().UnixNano()
+			size := info.Size()
+			if !row.FileModTime.Valid && row.SizeBytes == size {
+				// Record the baseline mtime for pre-migration rows without
+				// forcing a full library re-ingest on upgrade.
+				if err := queries.SetTrackFileModTime(ctx, sqlc.SetTrackFileModTimeParams{
+					Path:        p,
+					FileModTime: pgtype.Int8{Int64: modTime, Valid: true},
+				}); err != nil {
+					slog.Warn("ingest: recording baseline mod time failed", "path", p, "error", err)
+				}
+				return nil
+			}
+			if row.FileModTime.Valid && row.FileModTime.Int64 == modTime && row.SizeBytes == size {
+				return nil
+			}
 		}
 		// Respect cancellation here too: an unread channel would
 		// otherwise block this walk forever.

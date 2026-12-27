@@ -14,7 +14,7 @@ type Querier interface {
 	AddPlaylistTrack(ctx context.Context, arg AddPlaylistTrackParams) (PlaylistTrack, error)
 	AddShareEntry(ctx context.Context, arg AddShareEntryParams) error
 	ClearPlaylistTracks(ctx context.Context, playlistID pgtype.UUID) error
-	CountPlaylistTracks(ctx context.Context, playlistID pgtype.UUID) (int64, error)
+	CountAlbumsByArtistIDs(ctx context.Context, dollar_1 []pgtype.UUID) ([]CountAlbumsByArtistIDsRow, error)
 	CreateAlbum(ctx context.Context, arg CreateAlbumParams) (Album, error)
 	CreateArtist(ctx context.Context, name string) (Artist, error)
 	CreateChatMessage(ctx context.Context, arg CreateChatMessageParams) (ChatMessage, error)
@@ -27,6 +27,7 @@ type Querier interface {
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
 	DeleteAlbum(ctx context.Context, id pgtype.UUID) error
 	DeleteAlbumsWithoutTracks(ctx context.Context, ids []pgtype.UUID) error
+	DeleteAllAlbumsWithoutTracks(ctx context.Context) error
 	DeleteArtist(ctx context.Context, id pgtype.UUID) error
 	DeleteBookmark(ctx context.Context, arg DeleteBookmarkParams) error
 	DeleteExpiredRefreshTokens(ctx context.Context) error
@@ -38,6 +39,7 @@ type Querier interface {
 	DeleteRefreshTokensByUser(ctx context.Context, userID pgtype.UUID) error
 	DeleteShare(ctx context.Context, id pgtype.UUID) (int64, error)
 	DeleteTrack(ctx context.Context, id pgtype.UUID) error
+	DeleteTrackArtistsByTrack(ctx context.Context, trackID pgtype.UUID) error
 	DeleteTrackByPath(ctx context.Context, path string) (pgtype.UUID, error)
 	DeleteUser(ctx context.Context, id pgtype.UUID) error
 	GetActiveShare(ctx context.Context, id pgtype.UUID) (Share, error)
@@ -48,6 +50,7 @@ type Querier interface {
 	GetArtist(ctx context.Context, id pgtype.UUID) (Artist, error)
 	GetArtistByName(ctx context.Context, name string) (Artist, error)
 	GetLibraryLastModified(ctx context.Context) (pgtype.Timestamptz, error)
+	GetMostFrequentAlbumTrackArtist(ctx context.Context, albumID pgtype.UUID) (pgtype.UUID, error)
 	GetPlayQueue(ctx context.Context, userID pgtype.UUID) (PlayQueue, error)
 	GetPlaylist(ctx context.Context, id pgtype.UUID) (Playlist, error)
 	GetRating(ctx context.Context, arg GetRatingParams) (int16, error)
@@ -55,7 +58,7 @@ type Querier interface {
 	GetShare(ctx context.Context, id pgtype.UUID) (Share, error)
 	GetStarredAt(ctx context.Context, arg GetStarredAtParams) (pgtype.Timestamptz, error)
 	GetTrack(ctx context.Context, id pgtype.UUID) (Track, error)
-	GetTrackByFingerprint(ctx context.Context, fingerprint string) (Track, error)
+	GetTrackByFingerprint(ctx context.Context, arg GetTrackByFingerprintParams) (Track, error)
 	GetTrackByPath(ctx context.Context, path string) (Track, error)
 	GetUser(ctx context.Context, id pgtype.UUID) (User, error)
 	GetUserByUsername(ctx context.Context, username string) (User, error)
@@ -100,11 +103,17 @@ type Querier interface {
 	ListTracksByArtistIDIncludingFeatured(ctx context.Context, artistID pgtype.UUID) ([]Track, error)
 	ListTracksByGenre(ctx context.Context, arg ListTracksByGenreParams) ([]Track, error)
 	ListTracksByIDs(ctx context.Context, dollar_1 []pgtype.UUID) ([]Track, error)
+	ListTracksForScan(ctx context.Context) ([]ListTracksForScanRow, error)
 	ListUsers(ctx context.Context) ([]User, error)
+	MoveAlbumContents(ctx context.Context, arg MoveAlbumContentsParams) error
 	RecordShareVisit(ctx context.Context, id pgtype.UUID) error
 	RemovePlaylistTrack(ctx context.Context, arg RemovePlaylistTrackParams) error
-	RemovePlaylistTrackAtPosition(ctx context.Context, arg RemovePlaylistTrackAtPositionParams) error
 	RemoveRating(ctx context.Context, arg RemoveRatingParams) error
+	// One statement, so a failed insert cannot leave the playlist half replaced.
+	// New songs go after the old positions because a delete and an insert of the
+	// same key would collide inside a single statement. There is no ON CONFLICT on
+	// purpose: it would let two concurrent replacements merge into one list.
+	ReplacePlaylistTracks(ctx context.Context, arg ReplacePlaylistTracksParams) (Playlist, error)
 	ScrobbleTrack(ctx context.Context, arg ScrobbleTrackParams) error
 	SearchAlbums(ctx context.Context, arg SearchAlbumsParams) ([]Album, error)
 	SearchArtists(ctx context.Context, arg SearchArtistsParams) ([]Artist, error)
@@ -114,19 +123,24 @@ type Querier interface {
 	SetArtistDeezerID(ctx context.Context, arg SetArtistDeezerIDParams) error
 	SetArtistImage(ctx context.Context, arg SetArtistImageParams) error
 	SetRating(ctx context.Context, arg SetRatingParams) error
+	SetTrackFileModTime(ctx context.Context, arg SetTrackFileModTimeParams) error
 	ShareContainsTrack(ctx context.Context, arg ShareContainsTrackParams) (bool, error)
-	ShiftPlaylistTracksAfterPosition(ctx context.Context, arg ShiftPlaylistTracksAfterPositionParams) error
 	StarItem(ctx context.Context, arg StarItemParams) error
 	UnstarItem(ctx context.Context, arg UnstarItemParams) error
+	UpdateAlbumArtist(ctx context.Context, arg UpdateAlbumArtistParams) error
 	UpdateAlbumCoverArt(ctx context.Context, arg UpdateAlbumCoverArtParams) error
+	UpdateAlbumReleaseYear(ctx context.Context, arg UpdateAlbumReleaseYearParams) error
 	UpdateArtistImageURL(ctx context.Context, arg UpdateArtistImageURLParams) error
 	UpdateInternetRadioStation(ctx context.Context, arg UpdateInternetRadioStationParams) (int64, error)
+	// Positions may have gaps because deleting a track cascades, so indexes are
+	// ordinals; one statement so a failed insert leaves the playlist untouched.
 	UpdatePlaylist(ctx context.Context, arg UpdatePlaylistParams) (Playlist, error)
 	UpdateShare(ctx context.Context, arg UpdateShareParams) (int64, error)
 	UpdateUserAdmin(ctx context.Context, arg UpdateUserAdminParams) error
 	UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error
 	UpsertBookmark(ctx context.Context, arg UpsertBookmarkParams) (Bookmark, error)
 	UpsertPlayQueue(ctx context.Context, arg UpsertPlayQueueParams) error
+	UpsertTrack(ctx context.Context, arg UpsertTrackParams) (Track, error)
 }
 
 var _ Querier = (*Queries)(nil)
