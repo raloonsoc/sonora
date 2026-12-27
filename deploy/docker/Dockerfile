@@ -10,7 +10,7 @@ COPY . .
 RUN CGO_ENABLED=0 go build -o /out/sonora ./cmd/sonora
 
 # --- Final stage ---
-FROM alpine:3.20
+FROM alpine:3
 
 RUN apk add --no-cache ffmpeg chromaprint ca-certificates && mkdir -p /cache/covers /cache/transcodes
 
