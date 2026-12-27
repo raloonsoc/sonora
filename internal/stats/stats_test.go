@@ -15,6 +15,11 @@ func date(year int, month time.Month, day int) time.Time {
 }
 
 func TestLongestStreak(t *testing.T) {
+	madrid, err := time.LoadLocation("Europe/Madrid")
+	if err != nil {
+		t.Fatalf("LoadLocation: %v", err)
+	}
+
 	cases := []struct {
 		name string
 		days []DayStat
@@ -42,6 +47,15 @@ func TestLongestStreak(t *testing.T) {
 				{Date: date(2026, 3, 2), Plays: 1},
 			},
 			want: 2,
+		},
+		{
+			name: "DST spring-forward in Europe/Madrid",
+			days: []DayStat{
+				{Date: time.Date(2026, 3, 28, 0, 0, 0, 0, madrid), Plays: 1},
+				{Date: time.Date(2026, 3, 29, 0, 0, 0, 0, madrid), Plays: 1},
+				{Date: time.Date(2026, 3, 30, 0, 0, 0, 0, madrid), Plays: 1},
+			},
+			want: 3,
 		},
 	}
 
@@ -93,11 +107,9 @@ func testQueries(t *testing.T) *sqlc.Queries {
 	return sqlc.New(pool)
 }
 
-func TestForYear_SummarizesSnapshotHistory(t *testing.T) {
-	queries := testQueries(t)
-	ctx := t.Context()
-
-	user, err := queries.CreateUser(ctx, sqlc.CreateUserParams{
+func createTestUser(t *testing.T, queries *sqlc.Queries) sqlc.User {
+	t.Helper()
+	user, err := queries.CreateUser(t.Context(), sqlc.CreateUserParams{
 		Username:                  "alice",
 		PasswordEncrypted:         []byte("hash"),
 		PasswordSubsonicEncrypted: []byte("enc"),
@@ -105,15 +117,23 @@ func TestForYear_SummarizesSnapshotHistory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
+	return user
+}
 
-	insert := func(trackID pgtype.UUID, title, artist, album, genre string, secs int32, playedAt time.Time) {
+func TestForYear_SummarizesSnapshotHistory(t *testing.T) {
+	queries := testQueries(t)
+	ctx := t.Context()
+	user := createTestUser(t, queries)
+
+	insert := func(trackID pgtype.UUID, title, artist, album, albumArtist, genre string, secs int32, playedAt time.Time) {
 		t.Helper()
-		if err := queries.InsertPlayEvent(ctx, sqlc.InsertPlayEventParams{
+		if _, err := queries.InsertPlayEvent(ctx, sqlc.InsertPlayEventParams{
 			UserID:          user.ID,
 			TrackID:         trackID,
 			Title:           title,
 			ArtistName:      artist,
 			AlbumName:       album,
+			AlbumArtistName: albumArtist,
 			Genre:           pgtype.Text{String: genre, Valid: genre != ""},
 			DurationSeconds: secs,
 			PlayedAt:        pgtype.Timestamptz{Time: playedAt, Valid: true},
@@ -123,15 +143,15 @@ func TestForYear_SummarizesSnapshotHistory(t *testing.T) {
 	}
 
 	// Deleted track (NULL track_id) plays in 2026.
-	insert(pgtype.UUID{}, "Song A", "Artist One", "Album One", "Rock", 180, time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC))
-	insert(pgtype.UUID{}, "Song A", "Artist One", "Album One", "Rock", 180, time.Date(2026, 1, 11, 12, 0, 0, 0, time.UTC))
-	insert(pgtype.UUID{}, "Song B", "Artist One", "Album One", "Rock", 200, time.Date(2026, 1, 12, 12, 0, 0, 0, time.UTC))
-	insert(pgtype.UUID{}, "Song C", "Artist Two", "Album Two", "Jazz", 240, time.Date(2026, 1, 12, 15, 0, 0, 0, time.UTC))
+	insert(pgtype.UUID{}, "Song A", "Artist One", "Album One", "Album Artist One", "Rock", 180, time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC))
+	insert(pgtype.UUID{}, "Song A", "Artist One", "Album One", "Album Artist One", "Rock", 180, time.Date(2026, 1, 11, 12, 0, 0, 0, time.UTC))
+	insert(pgtype.UUID{}, "Song B", "Artist One", "Album One", "Album Artist One", "Rock", 200, time.Date(2026, 1, 12, 12, 0, 0, 0, time.UTC))
+	insert(pgtype.UUID{}, "Song C", "Artist Two", "Album Two", "Album Artist Two", "Jazz", 240, time.Date(2026, 1, 12, 15, 0, 0, 0, time.UTC))
 	// Outside [2026, 2027) — must be excluded.
-	insert(pgtype.UUID{}, "Old Song", "Artist Old", "Album Old", "Pop", 150, time.Date(2025, 12, 31, 23, 59, 59, 0, time.UTC))
-	insert(pgtype.UUID{}, "Next Year", "Artist New", "Album New", "Pop", 150, time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC))
+	insert(pgtype.UUID{}, "Old Song", "Artist Old", "Album Old", "Artist Old", "Pop", 150, time.Date(2025, 12, 31, 23, 59, 59, 0, time.UTC))
+	insert(pgtype.UUID{}, "Next Year", "Artist New", "Album New", "Artist New", "Pop", 150, time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC))
 
-	summary, err := ForYear(ctx, queries, user.ID, 2026, 5)
+	summary, err := ForYear(ctx, queries, user.ID, 2026, 5, nil)
 	if err != nil {
 		t.Fatalf("ForYear: %v", err)
 	}
@@ -161,10 +181,96 @@ func TestForYear_SummarizesSnapshotHistory(t *testing.T) {
 	if len(summary.TopArtists) != 2 || summary.TopArtists[0].ArtistName != "Artist One" || summary.TopArtists[0].Plays != 3 {
 		t.Errorf("TopArtists = %+v", summary.TopArtists)
 	}
-	if len(summary.TopAlbums) != 2 || summary.TopAlbums[0].AlbumName != "Album One" || summary.TopAlbums[0].Plays != 3 {
+	if len(summary.TopAlbums) != 2 || summary.TopAlbums[0].AlbumName != "Album One" || summary.TopAlbums[0].ArtistName != "Album Artist One" || summary.TopAlbums[0].Plays != 3 {
 		t.Errorf("TopAlbums = %+v", summary.TopAlbums)
 	}
 	if len(summary.TopGenres) != 2 || summary.TopGenres[0].Genre != "Rock" || summary.TopGenres[0].Plays != 3 {
 		t.Errorf("TopGenres = %+v", summary.TopGenres)
+	}
+}
+
+func TestForYear_TimezoneBoundary(t *testing.T) {
+	queries := testQueries(t)
+	ctx := t.Context()
+	user := createTestUser(t, queries)
+
+	madrid, err := time.LoadLocation("Europe/Madrid")
+	if err != nil {
+		t.Fatalf("LoadLocation: %v", err)
+	}
+
+	// 2027-01-01 00:30:00 Europe/Madrid is 2026-12-31 23:30:00 UTC.
+	playedAt := time.Date(2027, time.January, 1, 0, 30, 0, 0, madrid)
+	if _, err := queries.InsertPlayEvent(ctx, sqlc.InsertPlayEventParams{
+		UserID:          user.ID,
+		Title:           "Midnight Song",
+		ArtistName:      "Artist",
+		AlbumName:       "Album",
+		AlbumArtistName: "Artist",
+		DurationSeconds: 180,
+		PlayedAt:        pgtype.Timestamptz{Time: playedAt, Valid: true},
+	}); err != nil {
+		t.Fatalf("InsertPlayEvent: %v", err)
+	}
+
+	s2026, err := ForYear(ctx, queries, user.ID, 2026, 5, madrid)
+	if err != nil {
+		t.Fatalf("ForYear 2026: %v", err)
+	}
+	if s2026.TotalPlays != 0 {
+		t.Errorf("2026 TotalPlays = %d, want 0", s2026.TotalPlays)
+	}
+
+	s2027, err := ForYear(ctx, queries, user.ID, 2027, 5, madrid)
+	if err != nil {
+		t.Fatalf("ForYear 2027: %v", err)
+	}
+	if s2027.TotalPlays != 1 {
+		t.Fatalf("2027 TotalPlays = %d, want 1", s2027.TotalPlays)
+	}
+	if len(s2027.PlaysByDay) != 1 || !s2027.PlaysByDay[0].Date.Equal(date(2027, 1, 1)) {
+		t.Errorf("2027 PlaysByDay = %+v, want single bucket on 2027-01-01", s2027.PlaysByDay)
+	}
+}
+
+func TestForRange_DSTCrossingStreak(t *testing.T) {
+	queries := testQueries(t)
+	ctx := t.Context()
+	user := createTestUser(t, queries)
+
+	madrid, err := time.LoadLocation("Europe/Madrid")
+	if err != nil {
+		t.Fatalf("LoadLocation: %v", err)
+	}
+
+	// Spring-forward in Europe/Madrid is 2026-03-29; fall-back is 2026-10-25.
+	playTimes := []time.Time{
+		time.Date(2026, 3, 28, 23, 30, 0, 0, madrid),
+		time.Date(2026, 3, 29, 0, 30, 0, 0, madrid), // 2026-03-28 23:30 UTC
+		time.Date(2026, 3, 30, 12, 0, 0, 0, madrid),
+		time.Date(2026, 10, 24, 22, 0, 0, 0, madrid),
+		time.Date(2026, 10, 25, 0, 30, 0, 0, madrid), // 2026-10-24 22:30 UTC
+		time.Date(2026, 10, 26, 1, 0, 0, 0, madrid),  // 2026-10-26 00:00 UTC
+	}
+	for _, pt := range playTimes {
+		if _, err := queries.InsertPlayEvent(ctx, sqlc.InsertPlayEventParams{
+			UserID:          user.ID,
+			Title:           "DST Song",
+			ArtistName:      "Artist",
+			AlbumName:       "Album",
+			AlbumArtistName: "Artist",
+			DurationSeconds: 180,
+			PlayedAt:        pgtype.Timestamptz{Time: pt, Valid: true},
+		}); err != nil {
+			t.Fatalf("InsertPlayEvent(%v): %v", pt, err)
+		}
+	}
+
+	summary, err := ForYear(ctx, queries, user.ID, 2026, 5, madrid)
+	if err != nil {
+		t.Fatalf("ForYear: %v", err)
+	}
+	if summary.LongestStreakDays != 3 {
+		t.Errorf("LongestStreakDays = %d, want 3 (playsByDay=%+v)", summary.LongestStreakDays, summary.PlaysByDay)
 	}
 }

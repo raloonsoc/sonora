@@ -24,6 +24,23 @@ func (h *Handler) ScrobbleHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Keep submission=false lightweight: only the first id is used for now-playing.
+	if param(r, "submission") == "false" {
+		id, err := parseUUID(rawIDs[0])
+		if err != nil {
+			writeError(w, r, rest.CodeGeneric, "invalid id")
+			return
+		}
+		track, err := h.Queries.GetTrack(r.Context(), id)
+		if err != nil {
+			writeError(w, r, rest.CodeDataNotFound, "song not found")
+			return
+		}
+		h.noteNowPlayingScrobble(r, track)
+		encodeResponse(w, r, newBaseResponse())
+		return
+	}
+
 	ids, ok := uuidParams(w, r, "id")
 	if !ok {
 		return
@@ -43,33 +60,25 @@ func (h *Handler) ScrobbleHandler(w http.ResponseWriter, r *http.Request) {
 		playedAts[i] = pgtype.Timestamptz{Time: time.UnixMilli(ms), Valid: true}
 	}
 
-	submission := param(r, "submission") != "false"
-	if !submission {
-		track, err := h.Queries.GetTrack(r.Context(), ids[0])
-		if err != nil {
-			writeError(w, r, rest.CodeDataNotFound, "song not found")
-			return
-		}
-		h.noteNowPlayingScrobble(r, track)
-		encodeResponse(w, r, newBaseResponse())
+	if h.DB == nil {
+		writeError(w, r, rest.CodeGeneric, "internal error")
 		return
 	}
 
+	tx, err := h.DB.Begin(r.Context())
+	if err != nil {
+		writeError(w, r, rest.CodeGeneric, "internal error")
+		return
+	}
+	defer func() { _ = tx.Rollback(r.Context()) }()
+
+	q := h.Queries.WithTx(tx)
 	clientName := param(r, "c")
 	client := pgtype.Text{String: clientName, Valid: clientName != ""}
 	now := time.Now().UTC()
 
 	for i, id := range ids {
-		playedAt := playedAts[i]
-		if err := h.Queries.ScrobbleTrack(r.Context(), sqlc.ScrobbleTrackParams{
-			PlayedAt: playedAt,
-			ID:       id,
-		}); err != nil {
-			writeError(w, r, rest.CodeGeneric, "internal error")
-			return
-		}
-
-		track, err := h.Queries.GetTrack(r.Context(), id)
+		track, err := q.GetTrack(r.Context(), id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue
 		}
@@ -78,37 +87,68 @@ func (h *Handler) ScrobbleHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		artist, err := h.Queries.GetArtist(r.Context(), track.ArtistID)
+		artist, err := q.GetArtist(r.Context(), track.ArtistID)
 		if err != nil {
 			writeError(w, r, rest.CodeGeneric, "internal error")
 			return
 		}
 
-		album, err := h.Queries.GetAlbum(r.Context(), track.AlbumID)
+		album, err := q.GetAlbum(r.Context(), track.AlbumID)
 		if err != nil {
 			writeError(w, r, rest.CodeGeneric, "internal error")
 			return
 		}
 
+		albumArtistName := artist.Name
+		if album.ArtistID != artist.ID {
+			albumArtist, err := q.GetArtist(r.Context(), album.ArtistID)
+			if err != nil {
+				writeError(w, r, rest.CodeGeneric, "internal error")
+				return
+			}
+			albumArtistName = albumArtist.Name
+		}
+
+		playedAt := playedAts[i]
 		eventTime := now
 		if playedAt.Valid {
 			eventTime = playedAt.Time
 		}
 
-		if err := h.Queries.InsertPlayEvent(r.Context(), sqlc.InsertPlayEventParams{
+		// Insert the event first so duplicate scrobbles do not double-increment play_count.
+		inserted, err := q.InsertPlayEvent(r.Context(), sqlc.InsertPlayEventParams{
 			UserID:          user.ID,
 			TrackID:         track.ID,
 			Title:           track.Title,
 			ArtistName:      artist.Name,
 			AlbumName:       album.Title,
+			AlbumArtistName: albumArtistName,
 			Genre:           pgtype.Text{String: track.Genre, Valid: track.Genre != ""},
 			DurationSeconds: track.DurationSeconds,
 			PlayedAt:        pgtype.Timestamptz{Time: eventTime, Valid: true},
 			Client:          client,
+		})
+		if err != nil {
+			writeError(w, r, rest.CodeGeneric, "internal error")
+			return
+		}
+
+		if inserted == 0 {
+			continue
+		}
+
+		if err := q.ScrobbleTrack(r.Context(), sqlc.ScrobbleTrackParams{
+			PlayedAt: playedAt,
+			ID:       id,
 		}); err != nil {
 			writeError(w, r, rest.CodeGeneric, "internal error")
 			return
 		}
+	}
+
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, r, rest.CodeGeneric, "internal error")
+		return
 	}
 
 	encodeResponse(w, r, newBaseResponse())

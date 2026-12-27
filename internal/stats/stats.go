@@ -62,16 +62,23 @@ type DayStat struct {
 	TotalSeconds int64     `json:"totalSeconds"`
 }
 
-// ForYear returns the listening summary for the given UTC calendar year.
-func ForYear(ctx context.Context, q sqlc.Querier, userID pgtype.UUID, year, topN int) (Summary, error) {
-	from := time.Date(year, time.January, 1, 0, 0, 0, 0, time.UTC)
-	to := time.Date(year+1, time.January, 1, 0, 0, 0, 0, time.UTC)
-	return ForRange(ctx, q, userID, from, to, topN)
+// ForYear returns the listening summary for the given calendar year in loc
+// (defaults to UTC when loc is nil).
+func ForYear(ctx context.Context, q sqlc.Querier, userID pgtype.UUID, year, topN int, loc *time.Location) (Summary, error) {
+	if loc == nil {
+		loc = time.UTC
+	}
+	from := time.Date(year, time.January, 1, 0, 0, 0, 0, loc)
+	to := time.Date(year+1, time.January, 1, 0, 0, 0, 0, loc)
+	return ForRange(ctx, q, userID, from, to, topN, loc)
 }
 
 // ForRange returns the listening summary for [from, to) using up to topN entries
-// per leaderboard.
-func ForRange(ctx context.Context, q sqlc.Querier, userID pgtype.UUID, from, to time.Time, topN int) (Summary, error) {
+// per leaderboard. Daily buckets are computed in loc (defaults to UTC when nil).
+func ForRange(ctx context.Context, q sqlc.Querier, userID pgtype.UUID, from, to time.Time, topN int, loc *time.Location) (Summary, error) {
+	if loc == nil {
+		loc = time.UTC
+	}
 	if topN < 0 {
 		topN = 0
 	}
@@ -133,6 +140,7 @@ func ForRange(ctx context.Context, q sqlc.Querier, userID pgtype.UUID, from, to 
 		UserID:   userID,
 		FromTime: fromTS,
 		ToTime:   toTS,
+		Tz:       loc.String(),
 	})
 	if err != nil {
 		return Summary{}, err
@@ -162,7 +170,7 @@ func ForRange(ctx context.Context, q sqlc.Querier, userID pgtype.UUID, from, to 
 	for i, row := range topAlbumRows {
 		topAlbums[i] = AlbumStat{
 			AlbumName:    row.AlbumName,
-			ArtistName:   row.ArtistName,
+			ArtistName:   row.AlbumArtistName,
 			Plays:        row.PlayCount,
 			TotalSeconds: row.TotalSeconds,
 		}
@@ -179,8 +187,9 @@ func ForRange(ctx context.Context, q sqlc.Querier, userID pgtype.UUID, from, to 
 
 	playsByDay := make([]DayStat, len(dayRows))
 	for i, row := range dayRows {
+		t := row.Day.Time
 		playsByDay[i] = DayStat{
-			Date:         row.Day.Time.UTC(),
+			Date:         time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC),
 			Plays:        row.PlayCount,
 			TotalSeconds: row.TotalSeconds,
 		}
@@ -205,15 +214,14 @@ func ForRange(ctx context.Context, q sqlc.Querier, userID pgtype.UUID, from, to 
 }
 
 // LongestStreak returns the length in days of the longest consecutive run of
-// days with at least one play.
+// civil calendar days with at least one play.
 func LongestStreak(days []DayStat) int {
 	dates := make([]time.Time, 0, len(days))
 	for _, d := range days {
 		if d.Plays <= 0 {
 			continue
 		}
-		t := d.Date.UTC()
-		dates = append(dates, time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC))
+		dates = append(dates, time.Date(d.Date.Year(), d.Date.Month(), d.Date.Day(), 0, 0, 0, 0, time.UTC))
 	}
 	if len(dates) == 0 {
 		return 0
@@ -254,8 +262,8 @@ func MostActiveDay(days []DayStat) *DayStat {
 			d.Plays > best.Plays ||
 			(d.Plays == best.Plays && d.TotalSeconds > best.TotalSeconds) ||
 			(d.Plays == best.Plays && d.TotalSeconds == best.TotalSeconds && d.Date.Before(best.Date)) {
-			copy := d
-			best = &copy
+			copied := d
+			best = &copied
 		}
 	}
 	return best

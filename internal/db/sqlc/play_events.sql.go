@@ -11,14 +11,14 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const insertPlayEvent = `-- name: InsertPlayEvent :exec
+const insertPlayEvent = `-- name: InsertPlayEvent :execrows
 INSERT INTO play_events (
     user_id, track_id, title, artist_name, album_name,
-    genre, duration_seconds, played_at, client
+    album_artist_name, genre, duration_seconds, played_at, client
 )
 VALUES (
     $1, $2, $3, $4, $5,
-    $6, $7, $8, $9
+    $6, $7, $8, $9, $10
 )
 ON CONFLICT (user_id, track_id, played_at) DO NOTHING
 `
@@ -29,25 +29,30 @@ type InsertPlayEventParams struct {
 	Title           string             `json:"title"`
 	ArtistName      string             `json:"artist_name"`
 	AlbumName       string             `json:"album_name"`
+	AlbumArtistName string             `json:"album_artist_name"`
 	Genre           pgtype.Text        `json:"genre"`
 	DurationSeconds int32              `json:"duration_seconds"`
 	PlayedAt        pgtype.Timestamptz `json:"played_at"`
 	Client          pgtype.Text        `json:"client"`
 }
 
-func (q *Queries) InsertPlayEvent(ctx context.Context, arg InsertPlayEventParams) error {
-	_, err := q.db.Exec(ctx, insertPlayEvent,
+func (q *Queries) InsertPlayEvent(ctx context.Context, arg InsertPlayEventParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertPlayEvent,
 		arg.UserID,
 		arg.TrackID,
 		arg.Title,
 		arg.ArtistName,
 		arg.AlbumName,
+		arg.AlbumArtistName,
 		arg.Genre,
 		arg.DurationSeconds,
 		arg.PlayedAt,
 		arg.Client,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const listeningTotalsForUser = `-- name: ListeningTotalsForUser :one
@@ -89,18 +94,19 @@ func (q *Queries) ListeningTotalsForUser(ctx context.Context, arg ListeningTotal
 
 const playsByDayForUser = `-- name: PlaysByDayForUser :many
 SELECT
-    (played_at AT TIME ZONE 'UTC')::date AS day,
+    (played_at AT TIME ZONE $1::text)::date AS day,
     COUNT(*)::bigint AS play_count,
     COALESCE(SUM(duration_seconds), 0)::bigint AS total_seconds
 FROM play_events
-WHERE user_id = $1
-  AND played_at >= $2
-  AND played_at < $3
+WHERE user_id = $2
+  AND played_at >= $3
+  AND played_at < $4
 GROUP BY day
 ORDER BY day
 `
 
 type PlaysByDayForUserParams struct {
+	Tz       string             `json:"tz"`
 	UserID   pgtype.UUID        `json:"user_id"`
 	FromTime pgtype.Timestamptz `json:"from_time"`
 	ToTime   pgtype.Timestamptz `json:"to_time"`
@@ -113,7 +119,12 @@ type PlaysByDayForUserRow struct {
 }
 
 func (q *Queries) PlaysByDayForUser(ctx context.Context, arg PlaysByDayForUserParams) ([]PlaysByDayForUserRow, error) {
-	rows, err := q.db.Query(ctx, playsByDayForUser, arg.UserID, arg.FromTime, arg.ToTime)
+	rows, err := q.db.Query(ctx, playsByDayForUser,
+		arg.Tz,
+		arg.UserID,
+		arg.FromTime,
+		arg.ToTime,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -135,15 +146,15 @@ func (q *Queries) PlaysByDayForUser(ctx context.Context, arg PlaysByDayForUserPa
 const topAlbumsForUser = `-- name: TopAlbumsForUser :many
 SELECT
     album_name,
-    artist_name,
+    album_artist_name,
     COUNT(*)::bigint AS play_count,
     COALESCE(SUM(duration_seconds), 0)::bigint AS total_seconds
 FROM play_events
 WHERE user_id = $1
   AND played_at >= $2
   AND played_at < $3
-GROUP BY album_name, artist_name
-ORDER BY play_count DESC, total_seconds DESC, album_name
+GROUP BY album_name, album_artist_name
+ORDER BY play_count DESC, total_seconds DESC, album_name, album_artist_name
 LIMIT $4
 `
 
@@ -155,10 +166,10 @@ type TopAlbumsForUserParams struct {
 }
 
 type TopAlbumsForUserRow struct {
-	AlbumName    string `json:"album_name"`
-	ArtistName   string `json:"artist_name"`
-	PlayCount    int64  `json:"play_count"`
-	TotalSeconds int64  `json:"total_seconds"`
+	AlbumName       string `json:"album_name"`
+	AlbumArtistName string `json:"album_artist_name"`
+	PlayCount       int64  `json:"play_count"`
+	TotalSeconds    int64  `json:"total_seconds"`
 }
 
 func (q *Queries) TopAlbumsForUser(ctx context.Context, arg TopAlbumsForUserParams) ([]TopAlbumsForUserRow, error) {
@@ -177,7 +188,7 @@ func (q *Queries) TopAlbumsForUser(ctx context.Context, arg TopAlbumsForUserPara
 		var i TopAlbumsForUserRow
 		if err := rows.Scan(
 			&i.AlbumName,
-			&i.ArtistName,
+			&i.AlbumArtistName,
 			&i.PlayCount,
 			&i.TotalSeconds,
 		); err != nil {
@@ -309,7 +320,7 @@ WHERE user_id = $1
   AND played_at >= $2
   AND played_at < $3
 GROUP BY title, artist_name, album_name
-ORDER BY play_count DESC, total_seconds DESC, title
+ORDER BY play_count DESC, total_seconds DESC, title, artist_name, album_name
 LIMIT $4
 `
 

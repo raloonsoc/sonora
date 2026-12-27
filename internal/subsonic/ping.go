@@ -3,12 +3,14 @@ package subsonic
 import (
 	"net/http"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/raloonsoc/sonora/internal/db/sqlc"
 	"github.com/raloonsoc/sonora/internal/deezer"
 	"github.com/raloonsoc/sonora/internal/ingest"
 )
 
 type Handler struct {
+	DB                   *pgxpool.Pool
 	Queries              *sqlc.Queries
 	LyricsLRCLIBFallback bool
 	JWTSecret            string

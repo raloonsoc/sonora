@@ -62,7 +62,7 @@ type Querier interface {
 	GetTrackByPath(ctx context.Context, path string) (Track, error)
 	GetUser(ctx context.Context, id pgtype.UUID) (User, error)
 	GetUserByUsername(ctx context.Context, username string) (User, error)
-	InsertPlayEvent(ctx context.Context, arg InsertPlayEventParams) error
+	InsertPlayEvent(ctx context.Context, arg InsertPlayEventParams) (int64, error)
 	InsertPlayQueueTrack(ctx context.Context, arg InsertPlayQueueTrackParams) error
 	ListAlbumTitlesByTrackArtist(ctx context.Context, arg ListAlbumTitlesByTrackArtistParams) ([]string, error)
 	ListAlbumsAlphabetical(ctx context.Context, arg ListAlbumsAlphabeticalParams) ([]ListAlbumsAlphabeticalRow, error)
