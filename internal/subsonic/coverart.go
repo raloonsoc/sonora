@@ -33,7 +33,7 @@ func (h *Handler) ImageHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) imageSignature(id string) string {
-	mac := hmac.New(sha256.New, []byte(h.JWTSecret))
+	mac := hmac.New(sha256.New, []byte(h.SecretKey))
 	_, _ = mac.Write([]byte("img:" + id))
 	return hex.EncodeToString(mac.Sum(nil)[:16])
 }

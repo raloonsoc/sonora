@@ -31,7 +31,7 @@
 
 ---
 
-Sonora turns the music library you already own into a streaming service you control. It speaks the **Subsonic** and **OpenSubsonic** API, so existing clients such as [Feishin](https://github.com/jeffvli/feishin), [Symfonium](https://symfonium.app/), [DSub](https://github.com/daneren2005/Subsonic), [play:Sub](https://michaelsapps.dk/playsubapp/), [Amperfy](https://github.com/BLeeEZ/amperfy) and [Loom](https://github.com/raloonsoc/loom) work against it out of the box.
+Sonora turns the music library you already own into a streaming service you control. It speaks the **Subsonic** and **OpenSubsonic** API, so existing clients such as [Feishin](https://github.com/jeffvli/feishin), [Symfonium](https://symfonium.app/), [DSub](https://github.com/daneren2005/Subsonic), [play:Sub](https://michaelsapps.dk/playsubapp/), [Amperfy](https://github.com/BLeeEZ/amperfy) and [Loom](https://github.com/raloonsoc/loom), the official client, work against it out of the box.
 
 It is written in Go and ships as a single static binary, backed by PostgreSQL. No JVM, no Node runtime: a Raspberry Pi or a small VPS is enough to run it comfortably.
 
@@ -113,7 +113,7 @@ services:
       - "4533:4533"
     environment:
       SONORA_DATABASE_URL: postgres://sonora:sonora@postgres:5432/sonora?sslmode=disable
-      SONORA_JWT_SECRET: ${SONORA_JWT_SECRET:?generate with openssl rand -base64 32}
+      SONORA_SECRET_KEY: ${SONORA_SECRET_KEY:?generate with openssl rand -base64 32}
     volumes:
       - /path/to/your/music:/music:ro
       - cache:/cache
@@ -126,7 +126,7 @@ volumes:
 Start it and create your first user:
 
 ```bash
-export SONORA_JWT_SECRET=$(openssl rand -base64 32)
+export SONORA_SECRET_KEY=$(openssl rand -base64 32)
 docker compose up -d
 
 docker compose exec sonora sonora create-user \
@@ -157,7 +157,7 @@ The repository ships a compose file that builds the image locally:
 ```bash
 git clone https://github.com/raloonsoc/sonora.git
 cd sonora/deploy
-cp .env.example .env   # set SONORA_JWT_SECRET and SONORA_LIBRARY_HOST_PATH
+cp .env.example .env   # set SONORA_SECRET_KEY and SONORA_LIBRARY_HOST_PATH
 docker compose up -d --build
 ```
 
@@ -168,7 +168,7 @@ Sonora is configured with **environment variables only**.
 | Variable | Default | Description |
 |---|---|---|
 | `SONORA_DATABASE_URL` | *required* | PostgreSQL connection string. |
-| `SONORA_JWT_SECRET` | *required* | Secret for signing native API tokens. Generate with `openssl rand -base64 32`. |
+| `SONORA_SECRET_KEY` | *required* | Key that encrypts stored Subsonic passwords and signs cover art URLs. Generate with `openssl rand -base64 32`. Changing it makes existing passwords unrecoverable. `SONORA_JWT_SECRET`, its former name, is still accepted. |
 | `SONORA_HTTP_ADDR` | `:4533` | Listen address. |
 | `SONORA_PUBLIC_URL` | *(empty)* | Public base URL used in share links, for example `https://music.example.com`. Leave empty to derive it from each request. |
 | `SONORA_LOG_LEVEL` | `info` | Log verbosity. |
@@ -238,7 +238,7 @@ Word times are kept when the source has them: Enhanced LRC tags (`<mm:ss.xx>`) i
 
 ### Authentication
 
-The Subsonic handshake requires the server to verify `MD5(password + salt)`, so a one-way hash alone is not enough. Sonora keeps a **bcrypt** hash for the native API and an **AES-256-GCM** encrypted copy used only for the Subsonic credential check.
+The Subsonic handshake requires the server to verify `MD5(password + salt)`, so a one-way hash alone is not enough. Sonora keeps a **bcrypt** hash and an **AES-256-GCM** encrypted copy, keyed by `SONORA_SECRET_KEY`, used only for the Subsonic credential check.
 
 Every endpoint accepts either the standard token credentials (`t` and `s`) or the legacy password forms: `p=<plaintext>` and `p=enc:<hex-encoded password>`. Parameters may be sent in the query string or in a `application/x-www-form-urlencoded` POST body, including repeated keys such as `songId`. Errors always use HTTP 200 with a `subsonic-response` envelope whose `status` is `failed` and whose `error.code` follows the Subsonic codes.
 
@@ -301,7 +301,6 @@ Database access uses [`sqlc`](https://sqlc.dev): hand-written SQL compiled into 
 
 ## Roadmap
 
-- [ ] **Native JWT API**, the last piece blocking `sonora-cli`.
 - [ ] **S3-compatible transcode cache** (R2, MinIO). The configuration keys are reserved; the cache is local disk today.
 
 <details>
@@ -353,10 +352,12 @@ go test -race -cover -p 1 ./...
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) before you open an issue or a pull request.
 
+## Official client
+
+[**Loom**](https://github.com/raloonsoc/loom) is Sonora's official player: a native desktop client for Subsonic and OpenSubsonic servers on macOS, Windows and Linux, written in Rust and drawn with [Rune](https://github.com/anomalyco/rune). Any other Subsonic client works too.
+
 ## Related projects
 
-- [**Loom**](https://github.com/raloonsoc/loom): a native desktop player for Subsonic and OpenSubsonic servers, written in Rust with GPUI.
-- **`sonora-cli`**: a terminal client built with [Bubble Tea], with `mpv` playback, in-terminal cover art through [rasterm] and a synced lyrics panel.
 - [Navidrome](https://github.com/navidrome/navidrome): the reference Subsonic implementation in Go.
 - [OpenSubsonic specification](https://opensubsonic.netlify.app/).
 
@@ -367,5 +368,3 @@ Sonora is licensed under the [GNU Affero General Public License v3.0](LICENSE).
 The AGPL is a deliberate choice: if you run a modified Sonora as a network service, you must share your changes with its users. The project stays open when it is deployed, not only when it is distributed.
 
 [LRCLIB]: https://lrclib.net/
-[Bubble Tea]: https://github.com/charmbracelet/bubbletea
-[rasterm]: https://github.com/BourgeoisBear/rasterm

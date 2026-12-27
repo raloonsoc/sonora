@@ -92,7 +92,7 @@ func (h *Handler) CreateUserHandler(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, rest.CodeGeneric, "invalid password encoding")
 		return
 	}
-	hashed, encrypted, err := auth.NewUserCredentials(h.JWTSecret, plain)
+	hashed, encrypted, err := auth.NewUserCredentials(h.SecretKey, plain)
 	if err != nil {
 		writeError(w, r, rest.CodeGeneric, "internal error")
 		return
@@ -231,15 +231,14 @@ func (h *Handler) GetAvatarHandler(w http.ResponseWriter, r *http.Request) {
 	writeError(w, r, rest.CodeDataNotFound, "avatar not found")
 }
 
-// updatePassword re-encodes a plaintext or enc:<hex> password and revokes the
-// native API refresh tokens, which would otherwise outlive the old password.
+// updatePassword re-encodes a plaintext or enc:<hex> password.
 func (h *Handler) updatePassword(w http.ResponseWriter, r *http.Request, userID pgtype.UUID, password string) bool {
 	plain, err := decodePasswordParam(password)
 	if err != nil {
 		writeError(w, r, rest.CodeGeneric, "invalid password encoding")
 		return false
 	}
-	hashed, encrypted, err := auth.NewUserCredentials(h.JWTSecret, plain)
+	hashed, encrypted, err := auth.NewUserCredentials(h.SecretKey, plain)
 	if err != nil {
 		writeError(w, r, rest.CodeGeneric, "internal error")
 		return false
@@ -249,10 +248,6 @@ func (h *Handler) updatePassword(w http.ResponseWriter, r *http.Request, userID 
 		PasswordEncrypted:         hashed,
 		PasswordSubsonicEncrypted: encrypted,
 	}); err != nil {
-		writeError(w, r, rest.CodeGeneric, "internal error")
-		return false
-	}
-	if err := h.Queries.DeleteRefreshTokensByUser(r.Context(), userID); err != nil {
 		writeError(w, r, rest.CodeGeneric, "internal error")
 		return false
 	}

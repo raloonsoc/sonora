@@ -16,10 +16,10 @@ import (
 	"github.com/raloonsoc/sonora/internal/streaming"
 )
 
-const testJWTSecret = "test-secret-not-for-prod"
+const testSecretKey = "test-secret-not-for-prod"
 
-// seedUser creates a user the way sonora create-user does: a bcrypt hash for
-// the future native API, and a separately AES-256-GCM-encrypted copy of the
+// seedUser creates a user the way sonora create-user does: a bcrypt hash and a
+// separately AES-256-GCM-encrypted copy of the
 // same plaintext password used only to answer the Subsonic MD5(password+salt)
 // handshake, which requires the server to recover the plaintext.
 func seedUser(t *testing.T, queries *sqlc.Queries, username, password string) sqlc.User {
@@ -29,7 +29,7 @@ func seedUser(t *testing.T, queries *sqlc.Queries, username, password string) sq
 	if err != nil {
 		t.Fatalf("hashing password: %v", err)
 	}
-	encrypted, err := auth.EncryptReversible(testJWTSecret, password)
+	encrypted, err := auth.EncryptReversible(testSecretKey, password)
 	if err != nil {
 		t.Fatalf("encrypting password: %v", err)
 	}
@@ -58,7 +58,7 @@ func TestSubsonicAuthMiddleware_ValidCredentials(t *testing.T) {
 		called = true
 		w.WriteHeader(http.StatusOK)
 	})
-	mw := SubsonicAuthMiddleware(queries, testJWTSecret, next)
+	mw := SubsonicAuthMiddleware(queries, testSecretKey, next)
 
 	salt := "s4lt"
 	req := httptest.NewRequest(http.MethodGet, "/rest/ping?u=alice&s="+salt+"&t="+subsonicToken("correct-horse", salt), nil)
@@ -75,7 +75,7 @@ func TestSubsonicAuthMiddleware_ValidCredentials(t *testing.T) {
 
 func TestSubsonicAuthMiddleware_AllowsOpenSubsonicExtensionsWithoutCredentials(t *testing.T) {
 	queries := testQueries(t)
-	mux := SubsonicAuthMiddleware(queries, testJWTSecret, NewRouter(
+	mux := SubsonicAuthMiddleware(queries, testSecretKey, NewRouter(
 		&Handler{Queries: queries},
 		&streaming.Handler{Queries: queries},
 	))
@@ -103,7 +103,7 @@ func TestSubsonicAuthMiddleware_AllowsOpenSubsonicExtensionsWithoutCredentials(t
 
 func TestSubsonicAuthMiddleware_StillRequiresCredentialsForOtherEndpoints(t *testing.T) {
 	queries := testQueries(t)
-	mux := SubsonicAuthMiddleware(queries, testJWTSecret, NewRouter(
+	mux := SubsonicAuthMiddleware(queries, testSecretKey, NewRouter(
 		&Handler{Queries: queries},
 		&streaming.Handler{Queries: queries},
 	))
@@ -135,7 +135,7 @@ func TestSubsonicAuthMiddleware_PlaintextPassword(t *testing.T) {
 					t.Errorf("authenticated user = %+v, %v; want alice", user, ok)
 				}
 			})
-			mw := SubsonicAuthMiddleware(queries, testJWTSecret, next)
+			mw := SubsonicAuthMiddleware(queries, testSecretKey, next)
 
 			rec := httptest.NewRecorder()
 			mw.ServeHTTP(rec, req)
@@ -153,7 +153,7 @@ func TestSubsonicAuthMiddleware_EncodedPassword(t *testing.T) {
 
 	called := false
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called = true })
-	mw := SubsonicAuthMiddleware(queries, testJWTSecret, next)
+	mw := SubsonicAuthMiddleware(queries, testSecretKey, next)
 
 	encoded := hex.EncodeToString([]byte("correct-horse"))
 	req := httptest.NewRequest(http.MethodGet, "/rest/ping?u=alice&p=enc:"+encoded, nil)
@@ -172,7 +172,7 @@ func TestSubsonicAuthMiddleware_WrongPlaintextPassword(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Error("next handler was called despite a wrong password")
 	})
-	mw := SubsonicAuthMiddleware(queries, testJWTSecret, next)
+	mw := SubsonicAuthMiddleware(queries, testSecretKey, next)
 
 	for name, password := range map[string]string{
 		"wrong password":  "wrong-horse",
@@ -197,7 +197,7 @@ func TestSubsonicAuthMiddleware_WrongPassword(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		called = true
 	})
-	mw := SubsonicAuthMiddleware(queries, testJWTSecret, next)
+	mw := SubsonicAuthMiddleware(queries, testSecretKey, next)
 
 	salt := "s4lt"
 	// Token computed from the wrong password: should fail even though the
@@ -218,7 +218,7 @@ func TestSubsonicAuthMiddleware_UnknownUser(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Error("next handler should not be called for an unknown user")
 	})
-	mw := SubsonicAuthMiddleware(queries, testJWTSecret, next)
+	mw := SubsonicAuthMiddleware(queries, testSecretKey, next)
 
 	salt := "s4lt"
 	req := httptest.NewRequest(http.MethodGet, "/rest/ping?u=ghost&s="+salt+"&t="+subsonicToken("anything", salt), nil)
@@ -234,7 +234,7 @@ func TestSubsonicAuthMiddleware_MissingParams(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Error("next handler should not be called when auth params are missing")
 	})
-	mw := SubsonicAuthMiddleware(queries, testJWTSecret, next)
+	mw := SubsonicAuthMiddleware(queries, testSecretKey, next)
 
 	for name, query := range map[string]string{
 		"missing username": "s=salt&t=abc",
@@ -252,7 +252,7 @@ func TestSubsonicAuthMiddleware_MissingParams(t *testing.T) {
 	}
 }
 
-// A stale/wrong JWTSecret means DecryptReversible fails (GCM authentication
+// A stale/wrong SecretKey means DecryptReversible fails (GCM authentication
 // fails on ciphertext encrypted under a different key), which must surface
 // as 500, not as a silent auth bypass or a panic.
 func TestSubsonicAuthMiddleware_WrongServerSecretFailsClosed(t *testing.T) {

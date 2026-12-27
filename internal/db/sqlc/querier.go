@@ -20,7 +20,6 @@ type Querier interface {
 	CreateChatMessage(ctx context.Context, arg CreateChatMessageParams) (ChatMessage, error)
 	CreateInternetRadioStation(ctx context.Context, arg CreateInternetRadioStationParams) (InternetRadioStation, error)
 	CreatePlaylist(ctx context.Context, arg CreatePlaylistParams) (Playlist, error)
-	CreateRefreshToken(ctx context.Context, arg CreateRefreshTokenParams) (RefreshToken, error)
 	CreateShare(ctx context.Context, arg CreateShareParams) (Share, error)
 	CreateTrack(ctx context.Context, arg CreateTrackParams) (Track, error)
 	CreateTrackArtist(ctx context.Context, arg CreateTrackArtistParams) error
@@ -30,13 +29,10 @@ type Querier interface {
 	DeleteAllAlbumsWithoutTracks(ctx context.Context) error
 	DeleteArtist(ctx context.Context, id pgtype.UUID) error
 	DeleteBookmark(ctx context.Context, arg DeleteBookmarkParams) error
-	DeleteExpiredRefreshTokens(ctx context.Context) error
 	DeleteInternetRadioStation(ctx context.Context, id pgtype.UUID) (int64, error)
 	DeletePlayQueue(ctx context.Context, userID pgtype.UUID) error
 	DeletePlayQueueTracks(ctx context.Context, userID pgtype.UUID) error
 	DeletePlaylist(ctx context.Context, id pgtype.UUID) error
-	DeleteRefreshToken(ctx context.Context, id pgtype.UUID) error
-	DeleteRefreshTokensByUser(ctx context.Context, userID pgtype.UUID) error
 	DeleteShare(ctx context.Context, id pgtype.UUID) (int64, error)
 	DeleteTrack(ctx context.Context, id pgtype.UUID) error
 	DeleteTrackArtistsByTrack(ctx context.Context, trackID pgtype.UUID) error
@@ -54,7 +50,6 @@ type Querier interface {
 	GetPlayQueue(ctx context.Context, userID pgtype.UUID) (PlayQueue, error)
 	GetPlaylist(ctx context.Context, id pgtype.UUID) (Playlist, error)
 	GetRating(ctx context.Context, arg GetRatingParams) (int16, error)
-	GetRefreshTokenByHash(ctx context.Context, tokenHash string) (RefreshToken, error)
 	GetShare(ctx context.Context, id pgtype.UUID) (Share, error)
 	GetStarredAt(ctx context.Context, arg GetStarredAtParams) (pgtype.Timestamptz, error)
 	GetTrack(ctx context.Context, id pgtype.UUID) (Track, error)
