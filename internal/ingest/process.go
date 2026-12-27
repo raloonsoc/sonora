@@ -29,6 +29,21 @@ func ProcessFile(ctx context.Context, path string, queries *sqlc.Queries, coverA
 	modTime := info.ModTime().UnixNano()
 	sizeBytes := info.Size()
 
+	var existingTrack *sqlc.Track
+	prevTrack, err := queries.GetTrackByPath(ctx, path)
+	if err == nil {
+		existingTrack = &prevTrack
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("ingest: looking up track %s: %w", path, err)
+	}
+
+	// A scan that starts while a file is still being ingested queues it again,
+	// so by now this version may already be stored.
+	if existingTrack != nil && existingTrack.FileModTime.Valid &&
+		existingTrack.FileModTime.Int64 == modTime && existingTrack.SizeBytes == sizeBytes {
+		return nil
+	}
+
 	output, err := probeFile(path)
 	if err != nil {
 		return fmt.Errorf("ingest: processing %s: %w", path, err)
@@ -101,14 +116,6 @@ func ProcessFile(ctx context.Context, path string, queries *sqlc.Queries, coverA
 		}
 	}
 
-	var existingTrack *sqlc.Track
-	prevTrack, err := queries.GetTrackByPath(ctx, path)
-	if err == nil {
-		existingTrack = &prevTrack
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return fmt.Errorf("ingest: looking up track %s: %w", path, err)
-	}
-
 	album, err := queries.GetAlbumByTitleAndArtist(ctx, sqlc.GetAlbumByTitleAndArtistParams{
 		Title:    albumTitle,
 		ArtistID: albumArtist.ID,
@@ -154,14 +161,23 @@ func ProcessFile(ctx context.Context, path string, queries *sqlc.Queries, coverA
 		album.ReleaseYear = releaseYear
 	}
 
-	var replayGain *float64
-	if loudnormResult, err := loudnormAnalyze(path); err == nil {
-		replayGain, _ = replayGainFromLoudnorm(loudnormResult)
+	var bitDepth, sampleRate, channels int32
+	for _, s := range output.Streams {
+		if s.CodecType == "audio" {
+			bd, _ := strconv.Atoi(s.BitsPerRawSample)
+			sr, _ := strconv.Atoi(s.SampleRate)
+			bitDepth = int32(bd)
+			sampleRate = int32(sr)
+			channels = int32(s.Channels)
+			break
+		}
 	}
 
 	var replayGainDB pgtype.Float8
-	if replayGain != nil {
-		replayGainDB = pgtype.Float8{Float64: *replayGain, Valid: true}
+	if lufs, err := measureLoudness(path, int(sampleRate)); err == nil {
+		if gain, err := replayGainFromLoudness(lufs); err == nil {
+			replayGainDB = pgtype.Float8{Float64: gain, Valid: true}
+		}
 	}
 
 	coverPath := filepath.Join(coverArtDir, album.ID.String()+".jpg")
@@ -176,18 +192,6 @@ func ProcessFile(ctx context.Context, path string, queries *sqlc.Queries, coverA
 		CoverArtPath: coverPath,
 	}); err != nil {
 		slog.Error("ingest: saving cover art path failed", "error", err)
-	}
-
-	var bitDepth, sampleRate, channels int32
-	for _, s := range output.Streams {
-		if s.CodecType == "audio" {
-			bd, _ := strconv.Atoi(s.BitsPerRawSample)
-			sr, _ := strconv.Atoi(s.SampleRate)
-			bitDepth = int32(bd)
-			sampleRate = int32(sr)
-			channels = int32(s.Channels)
-			break
-		}
 	}
 
 	fingerprint, err := FingerprintFile(path)

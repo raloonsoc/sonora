@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -637,6 +638,47 @@ func TestProcessFile_RejectsArtistTagWithoutNames(t *testing.T) {
 	writeTaggedFLAC(t, path, map[string]string{"title": "Song", "artist": " & ", "album": "Album"})
 	if err := ProcessFile(t.Context(), path, queries, t.TempDir()); err == nil {
 		t.Fatal("expected an error for an artist tag with only separators")
+	}
+}
+
+func TestProcessFile_SkipsVersionAlreadyIngested(t *testing.T) {
+	queries := testQueries(t)
+	pool := testPool(t)
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "01.flac")
+	ingestTaggedFile(t, queries, path, "Artist", "Album")
+
+	// A re-ingest would overwrite this marker with the file's real title.
+	const marker = "not re-ingested"
+	if _, err := pool.Exec(ctx, "UPDATE tracks SET title = $1", marker); err != nil {
+		t.Fatal(err)
+	}
+	title := func() string {
+		t.Helper()
+		if err := ProcessFile(ctx, path, queries, t.TempDir()); err != nil {
+			t.Fatalf("ProcessFile: %v", err)
+		}
+		track, err := queries.GetTrackByPath(ctx, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return track.Title
+	}
+
+	if got := title(); got != marker {
+		t.Errorf("title = %q, want %q: unchanged file was ingested again", got, marker)
+	}
+
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer := info.ModTime().Add(time.Second)
+	if err := os.Chtimes(path, newer, newer); err != nil {
+		t.Fatal(err)
+	}
+	if got := title(); got == marker {
+		t.Error("file with a new mtime was not ingested again")
 	}
 }
 
