@@ -165,6 +165,36 @@ func TestShouldTranscode(t *testing.T) {
 			format: "opus", maxBitRate: 0,
 			wantTC: true, wantBitrate: "128k",
 		},
+		{
+			name:   "hi-res 5.1 opus scales default bitrate",
+			track:  sqlc.Track{SampleRate: 96000, Channels: 6, BitRate: 4000000},
+			format: "opus", maxBitRate: 0,
+			wantTC: true, wantBitrate: "256k",
+		},
+		{
+			name:   "hi-res 5.1 aac scales default bitrate and respects cap",
+			track:  sqlc.Track{SampleRate: 96000, Channels: 6, BitRate: 4000000},
+			format: "aac", maxBitRate: 256,
+			wantTC: true, wantBitrate: "256k",
+		},
+		{
+			name:   "ac3 passes through even above 48kHz without maxBitRate",
+			track:  sqlc.Track{Format: "ac3", SampleRate: 96000, Channels: 6, BitRate: 640000},
+			format: "opus", maxBitRate: 0,
+			wantTC: false,
+		},
+		{
+			name:   "eac3 passes through even above 48kHz without maxBitRate",
+			track:  sqlc.Track{Format: "eac3", SampleRate: 96000, Channels: 6, BitRate: 768000},
+			format: "opus", maxBitRate: 0,
+			wantTC: false,
+		},
+		{
+			name:   "eac3 transcodes when maxBitRate forces it",
+			track:  sqlc.Track{Format: "eac3", SampleRate: 48000, Channels: 6, BitRate: 768000},
+			format: "opus", maxBitRate: 256,
+			wantTC: true, wantBitrate: "256k",
+		},
 	}
 
 	for _, tc := range cases {

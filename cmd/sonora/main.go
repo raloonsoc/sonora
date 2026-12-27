@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"log/slog"
 	"net/http"
@@ -87,6 +88,12 @@ func main() {
 	go func() {
 		for path := range processed {
 			if err := ingest.ProcessFile(context.Background(), path, queries, cfg.CoverArtDir); err != nil {
+				var videoErr *ingest.VideoFileError
+				if errors.As(err, &videoErr) {
+					scanStatus.MarkVideoSkipped(videoErr.Path, videoErr.ModTime, videoErr.Size)
+					slog.Info("ingest: skipping video file", "path", path)
+					continue
+				}
 				slog.Error("ingest: processing file failed", "path", path, "error", err)
 			}
 		}

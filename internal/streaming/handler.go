@@ -52,7 +52,7 @@ func (h *Handler) StreamHandler(w http.ResponseWriter, r *http.Request) {
 	needsTranscode, format := shouldTranscode(track, requestedFormat, maxBitRate)
 
 	sourcePath := track.Path
-	contentType := ContentTypeForFormat(track.Format)
+	_, contentType := TrackSuffixAndContentType(track.Format, track.Path)
 
 	if needsTranscode {
 		cacheKey := track.ID.String()
@@ -94,15 +94,26 @@ func sourceBitrateBps(track sqlc.Track) int64 {
 	return 0
 }
 
+func isPassthroughCodec(format string) bool {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "ac3", "eac3", "ec3":
+		return true
+	default:
+		return false
+	}
+}
+
 func shouldTranscode(track sqlc.Track, requestedFormat string, maxBitRate int) (bool, TranscodeFormat) {
 	// format=raw (OpenSubsonic 1.9.0+) explicitly disables transcoding.
 	if strings.EqualFold(strings.TrimSpace(requestedFormat), "raw") {
 		return false, TranscodeFormat{}
 	}
-	if track.SampleRate <= 48000 && !exceedsMaxBitRate(track, maxBitRate) {
+	// AC-3/E-AC-3 can carry Dolby Atmos (JOC) object metadata that ffmpeg
+	// discards on re-encode, so only transcode when maxBitRate forces it.
+	if (isPassthroughCodec(track.Format) || track.SampleRate <= 48000) && !exceedsMaxBitRate(track, maxBitRate) {
 		return false, TranscodeFormat{}
 	}
-	return true, ResolveFormat(requestedFormat).withMaxBitRate(maxBitRate)
+	return true, ResolveFormat(requestedFormat).withChannels(int(track.Channels)).withMaxBitRate(maxBitRate)
 }
 
 // exceedsMaxBitRate compares the source with the client's limit, not with the
@@ -144,7 +155,8 @@ func (h *Handler) DownloadHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.serveFile(w, r, track.Path, ContentTypeForFormat(track.Format))
+	_, contentType := TrackSuffixAndContentType(track.Format, track.Path)
+	h.serveFile(w, r, track.Path, contentType)
 }
 
 func (h *Handler) serveFile(w http.ResponseWriter, r *http.Request, sourcePath, contentType string) {

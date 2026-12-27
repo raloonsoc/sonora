@@ -14,12 +14,17 @@ type ffprobeFormat struct {
 	Tags     map[string]string `json:"tags"`
 }
 
+type ffprobeDisposition struct {
+	AttachedPic int `json:"attached_pic"`
+}
+
 type ffprobeStream struct {
-	CodecType        string `json:"codec_type"`
-	CodecName        string `json:"codec_name"`
-	SampleRate       string `json:"sample_rate"`
-	Channels         int    `json:"channels"`
-	BitsPerRawSample string `json:"bits_per_raw_sample"`
+	CodecType        string             `json:"codec_type"`
+	CodecName        string             `json:"codec_name"`
+	SampleRate       string             `json:"sample_rate"`
+	Channels         int                `json:"channels"`
+	BitsPerRawSample string             `json:"bits_per_raw_sample"`
+	Disposition      ffprobeDisposition `json:"disposition"`
 }
 
 type ffprobeOutput struct {
