@@ -188,7 +188,7 @@ Sonora is configured with **environment variables only**.
 ```mermaid
 flowchart LR
     Library[("Music library<br/>read-only")]
-    Ingest["ingest<br/>watcher · ffprobe · fpcalc<br/>loudnorm · cover art"]
+    Ingest["ingest<br/>watcher · ffprobe · fpcalc<br/>ebur128 · cover art"]
     External["iTunes · Deezer<br/>LRCLIB"]
     DB[("PostgreSQL")]
     Cache[("Cache<br/>covers · transcodes")]
@@ -209,7 +209,7 @@ flowchart LR
 
 ### Ingestion
 
-A polling watcher scans the library every 30 seconds by default and ingests any file that is not yet in the database or whose modification time or size has changed: metadata with `ffprobe`, a Chromaprint fingerprint with `fpcalc`, ReplayGain with `ffmpeg loudnorm`, cover art, and an artist photo looked up in the background.
+A polling watcher scans the library every 30 seconds by default and ingests any file that is not yet in the database or whose modification time or size has changed: metadata with `ffprobe`, a Chromaprint fingerprint with `fpcalc`, ReplayGain with `ffmpeg`'s `ebur128` filter, cover art, and an artist photo looked up in the background.
 
 Polling is deliberate. `fsnotify` does not reliably see host-side changes through Docker Desktop or OrbStack bind mounts, which is how most people run Sonora.
 

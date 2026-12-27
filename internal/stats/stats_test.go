@@ -278,9 +278,12 @@ func TestForRange_DSTCrossingStreak(t *testing.T) {
 func TestForYearAndForRange_RejectInvalidTimezone(t *testing.T) {
 	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	to := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	// time.Local is only named "Local" when TZ is unset and the system has a
+	// zone file, so the name is pinned here.
+	local := time.FixedZone("Local", 3600)
 	fixed := time.FixedZone("Custom", 3600)
 
-	for _, loc := range []*time.Location{time.Local, fixed} {
+	for _, loc := range []*time.Location{local, fixed} {
 		if _, err := ForYear(t.Context(), nil, pgtype.UUID{}, 2026, 5, loc); err == nil {
 			t.Errorf("ForYear(%q) = nil error, want error", loc.String())
 		}
