@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -176,4 +177,156 @@ func TestTranscodeCancelledContext(t *testing.T) {
 	if len(entries) != 0 {
 		t.Errorf("cache dir contains %d files after cancellation, want 0", len(entries))
 	}
+}
+
+func TestWithChannelsAndFFmpegArgs(t *testing.T) {
+	t.Run("stereo and lower leave profile and cache key unchanged", func(t *testing.T) {
+		for _, ch := range []int{0, 1, 2} {
+			for name, base := range transcodeFormats {
+				got := base.withChannels(ch)
+				if got.profile() != base.profile() {
+					t.Errorf("%s ch=%d: profile = %q, want %q", name, ch, got.profile(), base.profile())
+				}
+				if got.cacheKey() != base.cacheKey() {
+					t.Errorf("%s ch=%d: cacheKey = %q, want %q", name, ch, got.cacheKey(), base.cacheKey())
+				}
+			}
+		}
+	})
+
+	t.Run("opus surround scales bitrate and sets mapping_family 1", func(t *testing.T) {
+		cases := []struct {
+			channels    int
+			wantBitrate string
+		}{
+			{4, "192k"},
+			{6, "256k"},
+			{8, "384k"},
+		}
+		for _, tc := range cases {
+			f := formatOpus.withChannels(tc.channels)
+			if f.Bitrate != tc.wantBitrate {
+				t.Errorf("opus ch=%d: bitrate = %q, want %q", tc.channels, f.Bitrate, tc.wantBitrate)
+			}
+			args := f.ffmpegArgs()
+			if !hasArgPair(args, "-mapping_family", "1") {
+				t.Errorf("opus ch=%d: ffmpegArgs = %v, missing -mapping_family 1", tc.channels, args)
+			}
+			if f.cacheKey() == formatOpus.cacheKey() {
+				t.Errorf("opus ch=%d: expected cacheKey to differ from stereo", tc.channels)
+			}
+		}
+
+		// withMaxBitRate must keep -mapping_family 1 alongside -vbr constrained.
+		capped := formatOpus.withChannels(6).withMaxBitRate(192)
+		if capped.Bitrate != "192k" {
+			t.Errorf("capped opus 5.1 bitrate = %q, want 192k", capped.Bitrate)
+		}
+		args := capped.ffmpegArgs()
+		if !hasArgPair(args, "-mapping_family", "1") || !hasArgPair(args, "-vbr", "constrained") {
+			t.Errorf("capped opus 5.1 ffmpegArgs = %v, want both -mapping_family 1 and -vbr constrained", args)
+		}
+	})
+
+	t.Run("aac surround scales bitrate", func(t *testing.T) {
+		for ch, want := range map[int]string{4: "256k", 6: "384k", 8: "512k"} {
+			f := formatAAC.withChannels(ch)
+			if f.Bitrate != want {
+				t.Errorf("aac ch=%d: bitrate = %q, want %q", ch, f.Bitrate, want)
+			}
+			if f.cacheKey() == formatAAC.cacheKey() {
+				t.Errorf("aac ch=%d: expected cacheKey to differ from stereo", ch)
+			}
+		}
+	})
+
+	t.Run("mp3 surround explicitly downmixes with -ac 2", func(t *testing.T) {
+		f := formatMP3.withChannels(6)
+		if f.Bitrate != "192k" {
+			t.Errorf("mp3 ch=6 bitrate = %q, want 192k", f.Bitrate)
+		}
+		if args := f.ffmpegArgs(); !hasArgPair(args, "-ac", "2") {
+			t.Errorf("mp3 ch=6 ffmpegArgs = %v, missing -ac 2", args)
+		}
+		if f.cacheKey() == formatMP3.cacheKey() {
+			t.Error("mp3 ch=6: expected cacheKey to differ from stereo")
+		}
+	})
+}
+
+func hasArgPair(args []string, flag, val string) bool {
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == flag && args[i+1] == val {
+			return true
+		}
+	}
+	return false
+}
+
+func TestTranscodeMultichannel(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not found")
+	}
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		t.Skip("ffprobe not found")
+	}
+
+	dir := t.TempDir()
+	src51 := filepath.Join(dir, "src51.flac")
+	if out, err := exec.Command(
+		"ffmpeg", "-v", "error", "-y",
+		"-f", "lavfi", "-i", "sine=f=440:d=2",
+		"-filter_complex", "[0]asplit=6[a][b][c][d][e][f];[a][b][c][d][e][f]amerge=inputs=6,channelmap=channel_layout=5.1",
+		"-c:a", "flac", src51,
+	).CombinedOutput(); err != nil {
+		t.Fatalf("generating 5.1 source: %v: %s", err, out)
+	}
+
+	for _, tc := range []struct {
+		name     string
+		format   TranscodeFormat
+		wantCh   int
+		wantMats []string
+	}{
+		{"opus 5.1", formatOpus.withChannels(6), 6, []string{"5.1", "5.1(side)"}},
+		{"aac 5.1", formatAAC.withChannels(6), 6, []string{"5.1", "5.1(side)"}},
+		{"mp3 downmixes to stereo", formatMP3.withChannels(6), 2, []string{"stereo"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dest := filepath.Join(dir, strings.ReplaceAll(tc.name, " ", "_")+"."+tc.format.Extension)
+			if err := Transcode(context.Background(), src51, dest, tc.format); err != nil {
+				t.Fatalf("Transcode: %v", err)
+			}
+			ch, layout := probeChannels(t, dest)
+			if ch != tc.wantCh {
+				t.Errorf("channels = %d, want %d (layout=%q)", ch, tc.wantCh, layout)
+			}
+			if !slices.Contains(tc.wantMats, layout) {
+				t.Errorf("channel_layout = %q, want one of %v", layout, tc.wantMats)
+			}
+		})
+	}
+}
+
+func probeChannels(t *testing.T, path string) (int, string) {
+	t.Helper()
+	out, err := exec.Command(
+		"ffprobe", "-v", "error",
+		"-select_streams", "a:0",
+		"-show_entries", "stream=channels,channel_layout",
+		"-of", "csv=p=0",
+		path,
+	).Output()
+	if err != nil {
+		t.Fatalf("ffprobe %s: %v", path, err)
+	}
+	parts := strings.Split(strings.TrimSpace(string(out)), ",")
+	if len(parts) != 2 {
+		t.Fatalf("unexpected ffprobe output %q", out)
+	}
+	ch, err := strconv.Atoi(parts[0])
+	if err != nil {
+		t.Fatalf("parsing channels %q: %v", parts[0], err)
+	}
+	return ch, parts[1]
 }

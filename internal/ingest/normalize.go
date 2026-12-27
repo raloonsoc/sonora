@@ -19,10 +19,12 @@ func trackFromProbe(path string, output ffprobeOutput) (domain.Track, error) {
 	var audioStream ffprobeStream
 	found := false
 	for _, s := range output.Streams {
-		if s.CodecType == "audio" {
+		if s.CodecType == "video" && s.Disposition.AttachedPic == 0 {
+			return domain.Track{}, fmt.Errorf("ingest: skipping video file %s", path)
+		}
+		if s.CodecType == "audio" && !found {
 			audioStream = s
 			found = true
-			break
 		}
 	}
 

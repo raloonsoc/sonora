@@ -441,6 +441,14 @@ func TestScanLibrary_NullModTimeBaseline(t *testing.T) {
 	}
 }
 
+func TestAudioExtensions_AcceptsMultichannelContainers(t *testing.T) {
+	for _, ext := range []string{".flac", ".mp3", ".m4a", ".aac", ".opus", ".ogg", ".wav", ".mka", ".ac3", ".eac3", ".ec3", ".mp4"} {
+		if !audioExtensions[ext] {
+			t.Errorf("audioExtensions[%q] = false, want true", ext)
+		}
+	}
+}
+
 func TestScanLibrary_NullModTimeDifferentSizeResends(t *testing.T) {
 	pool := testPool(t)
 	ctx := t.Context()

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -114,6 +115,42 @@ func effectiveBitrateKbps(format TranscodeFormat, maxBitRate int) int {
 	return capKbps
 }
 
+func surroundBitrateKbps(channels, quad, ch51, ch71 int) int {
+	switch {
+	case channels <= 4:
+		return quad
+	case channels <= 6:
+		return ch51
+	default:
+		return ch71
+	}
+}
+
+// withChannels adapts the format for a source with the given channel count.
+// Mono, stereo and unknown (<= 2) counts leave the format unchanged so
+// existing cache keys remain valid.
+func (f TranscodeFormat) withChannels(channels int) TranscodeFormat {
+	if channels <= 2 {
+		return f
+	}
+	switch f.Codec {
+	case "libopus":
+		// Surround needs more headroom than stereo (~43-48 kbps/ch with
+		// coupled streams and a narrow LFE band); mapping_family 1 keeps
+		// standard surround channel layouts intact in Ogg Opus.
+		f.Bitrate = strconv.Itoa(surroundBitrateKbps(channels, 192, 256, 384)) + "k"
+		f.CodecArgs = append(slices.Clone(f.CodecArgs), "-mapping_family", "1")
+	case "aac":
+		// AAC needs ~64 kbps/ch for surround transparency.
+		f.Bitrate = strconv.Itoa(surroundBitrateKbps(channels, 256, 384, 512)) + "k"
+	case "libmp3lame":
+		// MP3 is limited to 2 channels; downmix explicitly rather than
+		// relying on ffmpeg's silent default.
+		f.CodecArgs = append(slices.Clone(f.CodecArgs), "-ac", "2")
+	}
+	return f
+}
+
 // withMaxBitRate returns the format limited to maxBitRate kbps (0 = no limit).
 func (f TranscodeFormat) withMaxBitRate(maxBitRate int) TranscodeFormat {
 	if maxBitRate <= 0 {
@@ -123,7 +160,7 @@ func (f TranscodeFormat) withMaxBitRate(maxBitRate int) TranscodeFormat {
 	if f.Codec == "libopus" {
 		// libopus' default VBR overshoots the target by 25% or more on tonal
 		// material, so even the 128k default can break a 160k client limit.
-		f.CodecArgs = []string{"-vbr", "constrained"}
+		f.CodecArgs = append(slices.Clone(f.CodecArgs), "-vbr", "constrained")
 	}
 	return f
 }

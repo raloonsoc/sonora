@@ -17,8 +17,14 @@ func ContentTypeForFormat(format string) string {
 		return "audio/flac"
 	case f == "mp3":
 		return "audio/mpeg"
-	case f == "aac", f == "alac", f == "m4a":
+	case f == "aac", f == "alac", f == "m4a", f == "mp4":
 		return "audio/mp4"
+	case f == "ac3":
+		return "audio/ac3"
+	case f == "eac3", f == "ec3":
+		return "audio/eac3"
+	case f == "mka", f == "matroska":
+		return "audio/x-matroska"
 	case f == "opus":
 		return "audio/opus"
 	case f == "vorbis", f == "ogg":

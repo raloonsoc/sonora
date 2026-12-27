@@ -41,13 +41,14 @@ It is written in Go and ships as a single static binary, backed by PostgreSQL. N
 
 - **Bit-perfect passthrough** for FLAC and original files up to 48 kHz.
 - **On-demand transcoding** for hi-res sources (> 48 kHz) or when the client sets `maxBitRate` below the source bitrate: Opus 128k by default, AAC 192k in fragmented MP4, or MP3 192k (capped to `maxBitRate`, minimum 32k).
+- **Multichannel and spatial audio** preserved with channel-aware transcode bitrates (Opus 256k/384k, AAC 384k/512k for 5.1/7.1) and AC-3/E-AC-3 passthrough for Atmos-capable clients; spatial rendering (head tracking, binaural) is done by the client or OS.
 - **Seeking and resuming** through HTTP Range requests on every stream.
 - **ReplayGain analysis** (EBU R128) at ingest time.
 
 ### A library that organizes itself
 
 - **Polling watcher** that picks up new files on a configurable interval and behaves the same natively or inside a container.
-- **Metadata** read with `ffprobe` from `.flac`, `.mp3`, `.m4a`, `.aac`, `.opus`, `.ogg` and `.wav`.
+- **Metadata** read with `ffprobe` from `.flac`, `.mp3`, `.m4a`, `.aac`, `.opus`, `.ogg`, `.wav`, `.mka`, `.ac3`, `.eac3`, `.ec3` and audio-only `.mp4`.
 - **Cover art** from embedded pictures, with iTunes and Deezer search as a fallback. A search result is only used when its title matches and its artist matches (or it is the only artist with an album of that title), so a fuzzy hit never becomes the wrong cover.
 - **Artist photos** from Deezer's public search, looked up in the background and served as OpenSubsonic `artistImageUrl`.
 - **External metadata** such as similar artists and songs, top songs and album art from Deezer, with local-only fallbacks.

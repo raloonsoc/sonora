@@ -25,6 +25,11 @@ var audioExtensions = map[string]bool{
 	".opus": true,
 	".ogg":  true,
 	".wav":  true,
+	".mka":  true,
+	".ac3":  true,
+	".eac3": true,
+	".ec3":  true,
+	".mp4":  true,
 }
 
 // ScanStatus is the watcher state Subsonic clients poll through
