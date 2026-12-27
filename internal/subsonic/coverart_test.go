@@ -218,7 +218,7 @@ func TestImageHandler_ServesSignedCover(t *testing.T) {
 		t.Fatalf("creating album: %v", err)
 	}
 
-	h := &Handler{Queries: queries, JWTSecret: "test-secret"}
+	h := &Handler{Queries: queries, SecretKey: "test-secret"}
 	req := httptest.NewRequest(http.MethodGet, "/img/"+album.ID.String(), nil)
 	req.SetPathValue("id", album.ID.String())
 	req.URL.RawQuery = "sig=" + h.imageSignature(album.ID.String())

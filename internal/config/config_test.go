@@ -7,16 +7,45 @@ import (
 
 func TestLoad_MissingRequiredVar(t *testing.T) {
 	t.Setenv("SONORA_DATABASE_URL", "postgres://sonora:sonora@postgres:5432/sonora?sslmode=disable")
+	t.Setenv("SONORA_SECRET_KEY", "")
 	t.Setenv("SONORA_JWT_SECRET", "")
 	_, err := Load()
 	if err == nil {
-		t.Fatal("expected error when SONORA_JWT_SECRET is missing, got nil")
+		t.Fatal("expected error when SONORA_SECRET_KEY is missing, got nil")
+	}
+}
+
+func TestLoad_SecretKeyFallsBackToLegacyName(t *testing.T) {
+	t.Setenv("SONORA_DATABASE_URL", "postgres://sonora:sonora@postgres:5432/sonora?sslmode=disable")
+	t.Setenv("SONORA_SECRET_KEY", "")
+	t.Setenv("SONORA_JWT_SECRET", "legacy-secret")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.SecretKey != "legacy-secret" {
+		t.Errorf("SecretKey = %q, want %q", cfg.SecretKey, "legacy-secret")
+	}
+}
+
+func TestLoad_SecretKeyWinsOverLegacyName(t *testing.T) {
+	t.Setenv("SONORA_DATABASE_URL", "postgres://sonora:sonora@postgres:5432/sonora?sslmode=disable")
+	t.Setenv("SONORA_SECRET_KEY", "new-secret")
+	t.Setenv("SONORA_JWT_SECRET", "legacy-secret")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.SecretKey != "new-secret" {
+		t.Errorf("SecretKey = %q, want %q", cfg.SecretKey, "new-secret")
 	}
 }
 
 func TestLoad_Defaults(t *testing.T) {
 	t.Setenv("SONORA_DATABASE_URL", "postgres://sonora:sonora@postgres:5432/sonora?sslmode=disable")
-	t.Setenv("SONORA_JWT_SECRET", "some-secret")
+	t.Setenv("SONORA_SECRET_KEY", "some-secret")
 
 	t.Setenv("SONORA_HTTP_ADDR", "")
 
@@ -38,7 +67,7 @@ func TestLoad_Defaults(t *testing.T) {
 // handled at startup instead of failing config loading outright.
 func TestLoad_LogLevelPassesThroughRawValue(t *testing.T) {
 	t.Setenv("SONORA_DATABASE_URL", "postgres://sonora:sonora@postgres:5432/sonora?sslmode=disable")
-	t.Setenv("SONORA_JWT_SECRET", "some-secret")
+	t.Setenv("SONORA_SECRET_KEY", "some-secret")
 	t.Setenv("SONORA_LOG_LEVEL", "debug")
 
 	cfg, err := Load()
@@ -52,7 +81,7 @@ func TestLoad_LogLevelPassesThroughRawValue(t *testing.T) {
 
 func TestLoad_ArtistImagesDefaultsToEnabled(t *testing.T) {
 	t.Setenv("SONORA_DATABASE_URL", "postgres://sonora:sonora@postgres:5432/sonora?sslmode=disable")
-	t.Setenv("SONORA_JWT_SECRET", "some-secret")
+	t.Setenv("SONORA_SECRET_KEY", "some-secret")
 	t.Setenv("SONORA_ARTIST_IMAGES", "")
 
 	cfg, err := Load()
@@ -66,7 +95,7 @@ func TestLoad_ArtistImagesDefaultsToEnabled(t *testing.T) {
 
 func TestLoad_ArtistImagesCanBeDisabled(t *testing.T) {
 	t.Setenv("SONORA_DATABASE_URL", "postgres://sonora:sonora@postgres:5432/sonora?sslmode=disable")
-	t.Setenv("SONORA_JWT_SECRET", "some-secret")
+	t.Setenv("SONORA_SECRET_KEY", "some-secret")
 	t.Setenv("SONORA_ARTIST_IMAGES", "false")
 
 	cfg, err := Load()
@@ -80,7 +109,7 @@ func TestLoad_ArtistImagesCanBeDisabled(t *testing.T) {
 
 func TestLoad_ExternalInfoDefaultsToEnabled(t *testing.T) {
 	t.Setenv("SONORA_DATABASE_URL", "postgres://sonora:sonora@postgres:5432/sonora?sslmode=disable")
-	t.Setenv("SONORA_JWT_SECRET", "some-secret")
+	t.Setenv("SONORA_SECRET_KEY", "some-secret")
 	t.Setenv("SONORA_EXTERNAL_INFO", "")
 
 	cfg, err := Load()
@@ -94,7 +123,7 @@ func TestLoad_ExternalInfoDefaultsToEnabled(t *testing.T) {
 
 func TestLoad_ExternalInfoCanBeDisabled(t *testing.T) {
 	t.Setenv("SONORA_DATABASE_URL", "postgres://sonora:sonora@postgres:5432/sonora?sslmode=disable")
-	t.Setenv("SONORA_JWT_SECRET", "some-secret")
+	t.Setenv("SONORA_SECRET_KEY", "some-secret")
 	t.Setenv("SONORA_EXTERNAL_INFO", "false")
 
 	cfg, err := Load()
@@ -108,7 +137,7 @@ func TestLoad_ExternalInfoCanBeDisabled(t *testing.T) {
 
 func TestLoad_PublicURLDefaultsToEmpty(t *testing.T) {
 	t.Setenv("SONORA_DATABASE_URL", "postgres://sonora:sonora@postgres:5432/sonora?sslmode=disable")
-	t.Setenv("SONORA_JWT_SECRET", "some-secret")
+	t.Setenv("SONORA_SECRET_KEY", "some-secret")
 	t.Setenv("SONORA_PUBLIC_URL", "")
 
 	cfg, err := Load()
@@ -122,7 +151,7 @@ func TestLoad_PublicURLDefaultsToEmpty(t *testing.T) {
 
 func TestLoad_PublicURLIsRead(t *testing.T) {
 	t.Setenv("SONORA_DATABASE_URL", "postgres://sonora:sonora@postgres:5432/sonora?sslmode=disable")
-	t.Setenv("SONORA_JWT_SECRET", "some-secret")
+	t.Setenv("SONORA_SECRET_KEY", "some-secret")
 	t.Setenv("SONORA_PUBLIC_URL", "https://music.example.com")
 
 	cfg, err := Load()

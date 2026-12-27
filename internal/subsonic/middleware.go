@@ -39,7 +39,7 @@ func currentUser(w http.ResponseWriter, r *http.Request) (sqlc.User, bool) {
 	return user, ok
 }
 
-func SubsonicAuthMiddleware(queries *sqlc.Queries, jwtSecret string, next http.Handler) http.Handler {
+func SubsonicAuthMiddleware(queries *sqlc.Queries, secretKey string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet || r.Method == http.MethodPost {
 			if _, public := unauthenticatedSubsonicPaths[r.URL.Path]; public {
@@ -72,7 +72,7 @@ func SubsonicAuthMiddleware(queries *sqlc.Queries, jwtSecret string, next http.H
 			return
 		}
 
-		plainPassword, err := auth.DecryptReversible(jwtSecret, user.PasswordSubsonicEncrypted)
+		plainPassword, err := auth.DecryptReversible(secretKey, user.PasswordSubsonicEncrypted)
 		if err != nil {
 			writeError(w, r, rest.CodeGeneric, "internal error")
 			return
