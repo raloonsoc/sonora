@@ -126,6 +126,7 @@ func TestParseSkipsMalformedTimestamps(t *testing.T) {
 	}
 	want := []Line{
 		{TimestampMs: 1000, Text: "First"},
+		{TimestampMs: 3000, Text: "[00:04.0000]Mixed bad timestamp"},
 		{TimestampMs: 5000, Text: "Last"},
 	}
 	if !reflect.DeepEqual(lines, want) {
@@ -285,5 +286,43 @@ func TestFillCueEndsLyricsfile(t *testing.T) {
 	}
 	if !reflect.DeepEqual(lines, want) {
 		t.Errorf("got %+v, want %+v", lines, want)
+	}
+}
+
+func TestParseKeepsBracketedTextAfterTimestamp(t *testing.T) {
+	lines, err := Parse("[00:12.00][2x]Chorus")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	want := []Line{{TimestampMs: 12000, Text: "[2x]Chorus"}}
+	if !reflect.DeepEqual(lines, want) {
+		t.Errorf("got %+v, want %+v", lines, want)
+	}
+}
+
+func TestLyricsfileFillsEndsInPlayOrder(t *testing.T) {
+	raw := "version: '1.0'\nlines:\n" +
+		"- text: Hello world\n" +
+		"  start_ms: 1000\n" +
+		"  words:\n" +
+		"  - text: Hello\n" +
+		"    start_ms: 1000\n" +
+		"    end_ms: 1500\n" +
+		"  - text: world\n" +
+		"    start_ms: 1600\n" +
+		"- text: Last\n" +
+		"  start_ms: 6000\n" +
+		"- text: Middle\n" +
+		"  start_ms: 3000\n"
+
+	lines, err := parseLyricsfile(raw)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := []string{lines[0].Text, lines[1].Text, lines[2].Text}; !reflect.DeepEqual(got, []string{"Hello world", "Middle", "Last"}) {
+		t.Fatalf("lines not in play order: %v", got)
+	}
+	if end := lines[0].Words[1].EndMs; end == nil || *end != 3000 {
+		t.Errorf("last word end = %v, want 3000", end)
 	}
 }

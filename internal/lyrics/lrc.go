@@ -72,7 +72,7 @@ func Parse(content string) ([]Line, error) {
 			}
 			timestamp, err := parseTimestamp(timestampRaw)
 			if err != nil {
-				timestamps = nil
+				// A bad first tag drops the line; after a good one it is text, e.g. "[2x]".
 				break
 			}
 			timestamps = append(timestamps, timestamp)
@@ -94,11 +94,17 @@ func Parse(content string) ([]Line, error) {
 			result = append(result, entry)
 		}
 	}
-	slices.SortStableFunc(result, func(a, b Line) int {
+	return finalizeLines(result), nil
+}
+
+// finalizeLines puts lines in play order before filling cue ends, since a
+// last word's missing end comes from the chronologically next line.
+func finalizeLines(lines []Line) []Line {
+	slices.SortStableFunc(lines, func(a, b Line) int {
 		return cmp.Compare(a.TimestampMs, b.TimestampMs)
 	})
-	fillCueEnds(result)
-	return result, nil
+	fillCueEnds(lines)
+	return lines
 }
 
 // fillCueEnds ensures each line's words either all have an EndMs or none do,
