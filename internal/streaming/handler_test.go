@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/raloonsoc/sonora/internal/db/sqlc"
@@ -437,4 +439,53 @@ func TestAcquireTranscodeSlotWithoutSemaphore(t *testing.T) {
 		t.Fatal("acquireTranscodeSlot refused to run without a semaphore")
 	}
 	release()
+}
+
+func TestStreamHandler_TranscodeCacheInvalidatedWhenSourceChanges(t *testing.T) {
+	srcDir := t.TempDir()
+	srcPath := filepath.Join(srcDir, "track.flac")
+	srcData, err := os.ReadFile("testdata/hires.flac")
+	if err != nil {
+		t.Fatalf("reading hires fixture: %v", err)
+	}
+	if err := os.WriteFile(srcPath, srcData, 0o644); err != nil {
+		t.Fatalf("writing temp source: %v", err)
+	}
+
+	h, id := newTestHandler(t, srcPath, 96000)
+
+	req1 := httptest.NewRequest(http.MethodGet, "/stream?id="+id+"&format=opus", nil)
+	rec1 := httptest.NewRecorder()
+	h.StreamHandler(rec1, req1)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("first stream status = %d, body = %s", rec1.Code, rec1.Body.String())
+	}
+
+	entries1, err := os.ReadDir(h.TranscodeCacheDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries1) != 1 {
+		t.Fatalf("got %d cache files after first stream, want 1", len(entries1))
+	}
+
+	newTime := time.Now().Add(2 * time.Second)
+	if err := os.Chtimes(srcPath, newTime, newTime); err != nil {
+		t.Fatal(err)
+	}
+
+	req2 := httptest.NewRequest(http.MethodGet, "/stream?id="+id+"&format=opus", nil)
+	rec2 := httptest.NewRecorder()
+	h.StreamHandler(rec2, req2)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("second stream status = %d, body = %s", rec2.Code, rec2.Body.String())
+	}
+
+	entries2, err := os.ReadDir(h.TranscodeCacheDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries2) != 2 {
+		t.Fatalf("got %d cache files after source mtime change, want 2 (cache should not be reused)", len(entries2))
+	}
 }
