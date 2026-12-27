@@ -3,6 +3,7 @@ package subsonic
 import (
 	"errors"
 	"net/http"
+	"sort"
 	"strconv"
 	"time"
 
@@ -11,6 +12,34 @@ import (
 	"github.com/raloonsoc/sonora/internal/db/sqlc"
 	"github.com/raloonsoc/sonora/internal/rest"
 )
+
+type scrobbleEntry struct {
+	id       pgtype.UUID
+	playedAt pgtype.Timestamptz
+}
+
+// parseScrobbleTime parses a Subsonic time parameter. Some clients send Unix
+// seconds instead of milliseconds or bogus clocks, so values below 1e11 are
+// treated as seconds and negative or far-future (>24h) values fall back to now.
+func parseScrobbleTime(raw string, now time.Time) (pgtype.Timestamptz, error) {
+	val, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return pgtype.Timestamptz{}, err
+	}
+	if val < 0 {
+		return pgtype.Timestamptz{}, nil
+	}
+	var t time.Time
+	if val < 1e11 {
+		t = time.Unix(val, 0).UTC()
+	} else {
+		t = time.UnixMilli(val).UTC()
+	}
+	if t.After(now.Add(24 * time.Hour)) {
+		return pgtype.Timestamptz{}, nil
+	}
+	return pgtype.Timestamptz{Time: t, Valid: true}, nil
+}
 
 func (h *Handler) ScrobbleHandler(w http.ResponseWriter, r *http.Request) {
 	user, ok := currentUser(w, r)
@@ -46,19 +75,26 @@ func (h *Handler) ScrobbleHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	now := time.Now().UTC().Truncate(time.Microsecond)
 	timeParams := params(r, "time")
-	playedAts := make([]pgtype.Timestamptz, len(ids))
-	for i := range ids {
-		if i >= len(timeParams) || timeParams[i] == "" {
-			continue
+	entries := make([]scrobbleEntry, len(ids))
+	for i, id := range ids {
+		var playedAt pgtype.Timestamptz
+		if i < len(timeParams) && timeParams[i] != "" {
+			parsed, err := parseScrobbleTime(timeParams[i], now)
+			if err != nil {
+				writeError(w, r, rest.CodeGeneric, "invalid time")
+				return
+			}
+			playedAt = parsed
 		}
-		ms, err := strconv.ParseInt(timeParams[i], 10, 64)
-		if err != nil {
-			writeError(w, r, rest.CodeGeneric, "invalid time")
-			return
-		}
-		playedAts[i] = pgtype.Timestamptz{Time: time.UnixMilli(ms), Valid: true}
+		entries[i] = scrobbleEntry{id: id, playedAt: playedAt}
 	}
+
+	// Sort by track id to avoid row-lock deadlocks when concurrent batches overlap.
+	sort.SliceStable(entries, func(i, j int) bool {
+		return entries[i].id.String() < entries[j].id.String()
+	})
 
 	if h.DB == nil {
 		writeError(w, r, rest.CodeGeneric, "internal error")
@@ -75,10 +111,9 @@ func (h *Handler) ScrobbleHandler(w http.ResponseWriter, r *http.Request) {
 	q := h.Queries.WithTx(tx)
 	clientName := param(r, "c")
 	client := pgtype.Text{String: clientName, Valid: clientName != ""}
-	now := time.Now().UTC()
 
-	for i, id := range ids {
-		track, err := q.GetTrack(r.Context(), id)
+	for i, entry := range entries {
+		track, err := q.GetTrack(r.Context(), entry.id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue
 		}
@@ -109,10 +144,10 @@ func (h *Handler) ScrobbleHandler(w http.ResponseWriter, r *http.Request) {
 			albumArtistName = albumArtist.Name
 		}
 
-		playedAt := playedAts[i]
-		eventTime := now
-		if playedAt.Valid {
-			eventTime = playedAt.Time
+		// Offset untimestamped entries by 1µs (Postgres precision) so repeated ids in one batch all persist.
+		eventTime := now.Add(time.Duration(i) * time.Microsecond)
+		if entry.playedAt.Valid {
+			eventTime = entry.playedAt.Time
 		}
 
 		// Insert the event first so duplicate scrobbles do not double-increment play_count.
@@ -138,8 +173,8 @@ func (h *Handler) ScrobbleHandler(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if err := q.ScrobbleTrack(r.Context(), sqlc.ScrobbleTrackParams{
-			PlayedAt: playedAt,
-			ID:       id,
+			PlayedAt: pgtype.Timestamptz{Time: eventTime, Valid: true},
+			ID:       entry.id,
 		}); err != nil {
 			writeError(w, r, rest.CodeGeneric, "internal error")
 			return

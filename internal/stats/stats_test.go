@@ -274,3 +274,18 @@ func TestForRange_DSTCrossingStreak(t *testing.T) {
 		t.Errorf("LongestStreakDays = %d, want 3 (playsByDay=%+v)", summary.LongestStreakDays, summary.PlaysByDay)
 	}
 }
+
+func TestForYearAndForRange_RejectInvalidTimezone(t *testing.T) {
+	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	to := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	fixed := time.FixedZone("Custom", 3600)
+
+	for _, loc := range []*time.Location{time.Local, fixed} {
+		if _, err := ForYear(t.Context(), nil, pgtype.UUID{}, 2026, 5, loc); err == nil {
+			t.Errorf("ForYear(%q) = nil error, want error", loc.String())
+		}
+		if _, err := ForRange(t.Context(), nil, pgtype.UUID{}, from, to, 5, loc); err == nil {
+			t.Errorf("ForRange(%q) = nil error, want error", loc.String())
+		}
+	}
+}

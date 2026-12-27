@@ -137,7 +137,7 @@ SELECT album_id FROM deleted;
 -- name: ScrobbleTrack :exec
 UPDATE tracks
 SET play_count = play_count + 1,
-    last_played_at = COALESCE(sqlc.narg(played_at), NOW())
+    last_played_at = GREATEST(last_played_at, COALESCE(sqlc.narg(played_at), NOW()))
 WHERE id = sqlc.arg(id);
 
 -- name: ListRandomTracks :many

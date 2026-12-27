@@ -406,6 +406,122 @@ func TestScrobbleHandler_MissingID(t *testing.T) {
 	assertErrorResponse(t, rec, rest.CodeMissingParameter)
 }
 
+func TestScrobbleHandler_RepeatedIDWithoutTimeCountsAll(t *testing.T) {
+	pool, queries, h := testScrobbleEnv(t)
+	seedUser(t, queries, "alice", "pw")
+	trackA := seedArtistAlbumTrack(t, queries, "Track A")
+	trackB := seedArtistAlbumTrack(t, queries, "Track B")
+
+	url := "/rest/scrobble?u=alice&id=" + trackA.ID.String() + "&id=" + trackB.ID.String() + "&id=" + trackA.ID.String()
+	req := handlerRequest(t, queries, http.MethodGet, url)
+	rec := httptest.NewRecorder()
+	h.ScrobbleHandler(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	var eventCount int
+	if err := pool.QueryRow(t.Context(), "SELECT COUNT(*) FROM play_events").Scan(&eventCount); err != nil {
+		t.Fatalf("querying play_events: %v", err)
+	}
+	if eventCount != 3 {
+		t.Fatalf("play_events count = %d, want 3", eventCount)
+	}
+
+	updatedA, err := queries.GetTrack(t.Context(), trackA.ID)
+	if err != nil {
+		t.Fatalf("GetTrack A: %v", err)
+	}
+	if updatedA.PlayCount != 2 {
+		t.Errorf("trackA play_count = %d, want 2", updatedA.PlayCount)
+	}
+}
+
+func TestScrobbleHandler_OutOfOrderKeepsLatestLastPlayedAt(t *testing.T) {
+	_, queries, h := testScrobbleEnv(t)
+	seedUser(t, queries, "alice", "pw")
+	track := seedArtistAlbumTrack(t, queries, "Track One")
+
+	newer := time.Date(2026, time.September, 10, 12, 0, 0, 0, time.UTC)
+	older := time.Date(2026, time.September, 1, 12, 0, 0, 0, time.UTC)
+
+	for _, ts := range []time.Time{newer, older} {
+		url := "/rest/scrobble?u=alice&id=" + track.ID.String() + "&time=" + strconv.FormatInt(ts.UnixMilli(), 10)
+		req := handlerRequest(t, queries, http.MethodGet, url)
+		rec := httptest.NewRecorder()
+		h.ScrobbleHandler(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+		}
+	}
+
+	updated, err := queries.GetTrack(t.Context(), track.ID)
+	if err != nil {
+		t.Fatalf("GetTrack: %v", err)
+	}
+	if updated.PlayCount != 2 {
+		t.Errorf("play_count = %d, want 2", updated.PlayCount)
+	}
+	if !updated.LastPlayedAt.Time.Equal(newer) {
+		t.Errorf("last_played_at = %v, want %v", updated.LastPlayedAt.Time, newer)
+	}
+}
+
+func TestScrobbleHandler_ImplausibleTimes(t *testing.T) {
+	pool, queries, h := testScrobbleEnv(t)
+	seedUser(t, queries, "alice", "pw")
+	trackNeg := seedArtistAlbumTrack(t, queries, "Track Neg")
+	trackFuture := seedArtistAlbumTrack(t, queries, "Track Future")
+	trackSec := seedArtistAlbumTrack(t, queries, "Track Sec")
+
+	futureMs := time.Now().UTC().Add(48 * time.Hour).UnixMilli()
+	secTs := time.Date(2026, time.March, 15, 8, 30, 0, 0, time.UTC).Unix()
+
+	before := time.Now().UTC().Add(-time.Second)
+	for _, tc := range []struct {
+		id  pgtype.UUID
+		raw string
+	}{
+		{trackNeg.ID, "-1000"},
+		{trackFuture.ID, strconv.FormatInt(futureMs, 10)},
+		{trackSec.ID, strconv.FormatInt(secTs, 10)},
+	} {
+		url := "/rest/scrobble?u=alice&id=" + tc.id.String() + "&time=" + tc.raw
+		req := handlerRequest(t, queries, http.MethodGet, url)
+		rec := httptest.NewRecorder()
+		h.ScrobbleHandler(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("time=%s status = %d, body = %s", tc.raw, rec.Code, rec.Body.String())
+		}
+	}
+	after := time.Now().UTC().Add(time.Second)
+
+	for _, tc := range []struct {
+		name string
+		id   pgtype.UUID
+	}{
+		{"negative", trackNeg.ID},
+		{"future", trackFuture.ID},
+	} {
+		var got time.Time
+		if err := pool.QueryRow(t.Context(), "SELECT played_at FROM play_events WHERE track_id = $1", tc.id).Scan(&got); err != nil {
+			t.Fatalf("querying %s: %v", tc.name, err)
+		}
+		if got.Before(before) || got.After(after) {
+			t.Errorf("%s played_at = %v, want within [%v, %v]", tc.name, got, before, after)
+		}
+	}
+
+	var gotSec time.Time
+	if err := pool.QueryRow(t.Context(), "SELECT played_at FROM play_events WHERE track_id = $1", trackSec.ID).Scan(&gotSec); err != nil {
+		t.Fatalf("querying seconds: %v", err)
+	}
+	wantSec := time.Unix(secTs, 0).UTC()
+	if !gotSec.Equal(wantSec) {
+		t.Errorf("seconds played_at = %v, want %v", gotSec, wantSec)
+	}
+}
+
 func TestScrobbleHandler_InvalidTime(t *testing.T) {
 	_, queries, h := testScrobbleEnv(t)
 	seedUser(t, queries, "alice", "pw")

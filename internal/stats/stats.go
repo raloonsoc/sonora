@@ -2,6 +2,7 @@ package stats
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"time"
 
@@ -62,11 +63,27 @@ type DayStat struct {
 	TotalSeconds int64     `json:"totalSeconds"`
 }
 
-// ForYear returns the listening summary for the given calendar year in loc
-// (defaults to UTC when loc is nil).
-func ForYear(ctx context.Context, q sqlc.Querier, userID pgtype.UUID, year, topN int, loc *time.Location) (Summary, error) {
+func resolveLocation(loc *time.Location) (*time.Location, error) {
 	if loc == nil {
-		loc = time.UTC
+		return time.UTC, nil
+	}
+	name := loc.String()
+	if name == "Local" {
+		return nil, fmt.Errorf("stats: invalid timezone %q: must be an IANA timezone name", name)
+	}
+	loaded, err := time.LoadLocation(name)
+	if err != nil {
+		return nil, fmt.Errorf("stats: invalid timezone %q: %w", name, err)
+	}
+	return loaded, nil
+}
+
+// ForYear returns the listening summary for the given calendar year in loc.
+// loc must be an IANA timezone (nil defaults to UTC).
+func ForYear(ctx context.Context, q sqlc.Querier, userID pgtype.UUID, year, topN int, loc *time.Location) (Summary, error) {
+	loc, err := resolveLocation(loc)
+	if err != nil {
+		return Summary{}, err
 	}
 	from := time.Date(year, time.January, 1, 0, 0, 0, 0, loc)
 	to := time.Date(year+1, time.January, 1, 0, 0, 0, 0, loc)
@@ -74,10 +91,12 @@ func ForYear(ctx context.Context, q sqlc.Querier, userID pgtype.UUID, year, topN
 }
 
 // ForRange returns the listening summary for [from, to) using up to topN entries
-// per leaderboard. Daily buckets are computed in loc (defaults to UTC when nil).
+// per leaderboard. Daily buckets are computed in loc, which must be an IANA
+// timezone (nil defaults to UTC).
 func ForRange(ctx context.Context, q sqlc.Querier, userID pgtype.UUID, from, to time.Time, topN int, loc *time.Location) (Summary, error) {
-	if loc == nil {
-		loc = time.UTC
+	loc, err := resolveLocation(loc)
+	if err != nil {
+		return Summary{}, err
 	}
 	if topN < 0 {
 		topN = 0
