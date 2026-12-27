@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 )
 
 // durationToleranceSeconds matches the tolerance of LRCLIB's own /api/get.
@@ -16,6 +17,8 @@ const durationToleranceSeconds = 2
 var lrclibURL = "https://lrclib.net"
 
 type lrclibRecord struct {
+	TrackName    string  `json:"trackName"`
+	ArtistName   string  `json:"artistName"`
 	Duration     float64 `json:"duration"`
 	SyncedLyrics string  `json:"syncedLyrics"`
 	Lyricsfile   string  `json:"lyricsfile"`
@@ -35,6 +38,15 @@ func (r lrclibRecord) lines() ([]Line, error) {
 
 func (r lrclibRecord) lasts(durationSeconds int) bool {
 	return math.Abs(r.Duration-float64(durationSeconds)) <= durationToleranceSeconds
+}
+
+func normalizeName(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func (r lrclibRecord) matches(artist, track string) bool {
+	return strings.EqualFold(normalizeName(r.ArtistName), normalizeName(artist)) &&
+		strings.EqualFold(normalizeName(r.TrackName), normalizeName(track))
 }
 
 func getLRCLIB(ctx context.Context, path string, query url.Values, result any) (found bool, err error) {
@@ -85,7 +97,7 @@ func fetchFromLRCLIB(ctx context.Context, artist, track, album string, durationS
 		return nil, err
 	}
 	for _, record := range results {
-		if record.HasWordSync && record.lasts(durationSeconds) {
+		if record.HasWordSync && record.lasts(durationSeconds) && record.matches(artist, track) {
 			return record.lines()
 		}
 	}

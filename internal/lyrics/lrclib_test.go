@@ -60,11 +60,18 @@ func serveLRCLIB(t *testing.T, exact *lrclibRecord, results []lrclibRecord) {
 }
 
 func TestFetchFromLRCLIB(t *testing.T) {
-	lrc := lrclibRecord{Duration: 196, SyncedLyrics: "[00:03.07]Exact"}
-	other := lrclibRecord{Duration: 196, SyncedLyrics: "[00:03.07]Search"}
-	word := lrclibRecord{Duration: 197, SyncedLyrics: "[00:03.07]Words", Lyricsfile: wordFile, HasWordSync: true}
+	lrc := lrclibRecord{TrackName: "Song", ArtistName: "Artist", Duration: 196, SyncedLyrics: "[00:03.07]Exact"}
+	other := lrclibRecord{TrackName: "Song", ArtistName: "Artist", Duration: 196, SyncedLyrics: "[00:03.07]Search"}
+	word := lrclibRecord{TrackName: "Song", ArtistName: "Artist", Duration: 197, SyncedLyrics: "[00:03.07]Words", Lyricsfile: wordFile, HasWordSync: true}
 	longer := word
 	longer.Duration = 207
+	differentTitle := word
+	differentTitle.TrackName = "Song (Live)"
+	differentArtist := word
+	differentArtist.ArtistName = "Other Artist"
+	fuzzyName := word
+	fuzzyName.TrackName = "  song  "
+	fuzzyName.ArtistName = " ARTIST "
 	broken := word
 	broken.Lyricsfile = "version: '9'"
 	text := func(value string) []Line { return []Line{{TimestampMs: 3070, Text: value}} }
@@ -76,7 +83,10 @@ func TestFetchFromLRCLIB(t *testing.T) {
 	}{
 		"exact match with words":                 {&word, nil, wordLines},
 		"search has the words":                   {&lrc, []lrclibRecord{other, word}, wordLines},
+		"search words match case and whitespace": {&lrc, []lrclibRecord{fuzzyName}, wordLines},
 		"words of another version are not used":  {&lrc, []lrclibRecord{longer}, text("Exact")},
+		"words of a different title not used":    {&lrc, []lrclibRecord{differentTitle}, text("Exact")},
+		"words of a different artist not used":   {&lrc, []lrclibRecord{differentArtist}, text("Exact")},
 		"no exact match and no words":            {nil, []lrclibRecord{{}, other}, text("Search")},
 		"no exact match, another version's text": {nil, []lrclibRecord{longer}, text("Words")},
 		"unreadable lyricsfile":                  {&broken, nil, text("Words")},

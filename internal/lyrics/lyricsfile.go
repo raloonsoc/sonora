@@ -69,5 +69,6 @@ func parseLyricsfile(content string) ([]Line, error) {
 		line.Words = orderedWords(line.Words)
 		lines = append(lines, line)
 	}
+	fillCueEnds(lines)
 	return lines, nil
 }

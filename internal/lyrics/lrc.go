@@ -1,7 +1,9 @@
 package lyrics
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -56,30 +58,89 @@ func Parse(content string) ([]Line, error) {
 	lines := strings.Split(content, "\n")
 	var result []Line
 	for _, line := range lines {
-		if !strings.HasPrefix(line, "[") {
-			continue
+		line = strings.TrimSuffix(line, "\r")
+		var timestamps []int
+		rest := line
+		for strings.HasPrefix(rest, "[") {
+			idx := strings.Index(rest, "]")
+			if idx == -1 {
+				break
+			}
+			timestampRaw := rest[1:idx]
+			if len(timestampRaw) == 0 || timestampRaw[0] < '0' || timestampRaw[0] > '9' {
+				break
+			}
+			timestamp, err := parseTimestamp(timestampRaw)
+			if err != nil {
+				timestamps = nil
+				break
+			}
+			timestamps = append(timestamps, timestamp)
+			rest = rest[idx+1:]
 		}
-		idx := strings.Index(line, "]")
-		if idx == -1 {
+		if len(timestamps) == 0 {
 			continue
-		}
-		timestampRaw := line[1:idx]
-		if len(timestampRaw) == 0 || timestampRaw[0] < '0' || timestampRaw[0] > '9' {
-			continue
-		}
-		timestamp, err := parseTimestamp(timestampRaw)
-		if err != nil {
-			return nil, err
 		}
 
-		text, words := parseWords(line[idx+1:])
-		result = append(result, Line{
-			TimestampMs: timestamp,
-			Text:        text,
-			Words:       words,
-		})
+		text, words := parseWords(rest)
+		for i, timestamp := range timestamps {
+			entry := Line{
+				TimestampMs: timestamp,
+				Text:        text,
+			}
+			if i == 0 {
+				entry.Words = words
+			}
+			result = append(result, entry)
+		}
 	}
+	slices.SortStableFunc(result, func(a, b Line) int {
+		return cmp.Compare(a.TimestampMs, b.TimestampMs)
+	})
+	fillCueEnds(result)
 	return result, nil
+}
+
+// fillCueEnds ensures each line's words either all have an EndMs or none do,
+// matching the OpenSubsonic songLyrics v2 cue spec.
+func fillCueEnds(lines []Line) {
+	for i := range lines {
+		words := lines[i].Words
+		if len(words) == 0 || !slices.ContainsFunc(words, func(w Word) bool { return w.EndMs != nil }) {
+			continue
+		}
+		filled := make([]Word, len(words))
+		copy(filled, words)
+		ok := true
+		for j := range filled {
+			if filled[j].EndMs != nil {
+				continue
+			}
+			var end int
+			switch {
+			case j+1 < len(filled):
+				end = filled[j+1].StartMs
+			case lines[i].EndMs != nil:
+				end = *lines[i].EndMs
+			case i+1 < len(lines):
+				end = lines[i+1].TimestampMs
+			default:
+				ok = false
+			}
+			if !ok || end < filled[j].StartMs {
+				ok = false
+				break
+			}
+			filled[j].EndMs = &end
+		}
+		if !ok {
+			for j := range words {
+				words[j].EndMs = nil
+			}
+			continue
+		}
+		lines[i].Words = filled
+	}
 }
 
 // parseWords reads the inline <mm:ss.xx> tags of Enhanced LRC. Text without
