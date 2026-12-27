@@ -62,6 +62,7 @@ type Querier interface {
 	GetTrackByPath(ctx context.Context, path string) (Track, error)
 	GetUser(ctx context.Context, id pgtype.UUID) (User, error)
 	GetUserByUsername(ctx context.Context, username string) (User, error)
+	InsertPlayEvent(ctx context.Context, arg InsertPlayEventParams) error
 	InsertPlayQueueTrack(ctx context.Context, arg InsertPlayQueueTrackParams) error
 	ListAlbumTitlesByTrackArtist(ctx context.Context, arg ListAlbumTitlesByTrackArtistParams) ([]string, error)
 	ListAlbumsAlphabetical(ctx context.Context, arg ListAlbumsAlphabeticalParams) ([]ListAlbumsAlphabeticalRow, error)
@@ -105,7 +106,9 @@ type Querier interface {
 	ListTracksByIDs(ctx context.Context, dollar_1 []pgtype.UUID) ([]Track, error)
 	ListTracksForScan(ctx context.Context) ([]ListTracksForScanRow, error)
 	ListUsers(ctx context.Context) ([]User, error)
+	ListeningTotalsForUser(ctx context.Context, arg ListeningTotalsForUserParams) (ListeningTotalsForUserRow, error)
 	MoveAlbumContents(ctx context.Context, arg MoveAlbumContentsParams) error
+	PlaysByDayForUser(ctx context.Context, arg PlaysByDayForUserParams) ([]PlaysByDayForUserRow, error)
 	RecordShareVisit(ctx context.Context, id pgtype.UUID) error
 	RemovePlaylistTrack(ctx context.Context, arg RemovePlaylistTrackParams) error
 	RemoveRating(ctx context.Context, arg RemoveRatingParams) error
@@ -126,6 +129,10 @@ type Querier interface {
 	SetTrackFileModTime(ctx context.Context, arg SetTrackFileModTimeParams) error
 	ShareContainsTrack(ctx context.Context, arg ShareContainsTrackParams) (bool, error)
 	StarItem(ctx context.Context, arg StarItemParams) error
+	TopAlbumsForUser(ctx context.Context, arg TopAlbumsForUserParams) ([]TopAlbumsForUserRow, error)
+	TopArtistsForUser(ctx context.Context, arg TopArtistsForUserParams) ([]TopArtistsForUserRow, error)
+	TopGenresForUser(ctx context.Context, arg TopGenresForUserParams) ([]TopGenresForUserRow, error)
+	TopTracksForUser(ctx context.Context, arg TopTracksForUserParams) ([]TopTracksForUserRow, error)
 	UnstarItem(ctx context.Context, arg UnstarItemParams) error
 	UpdateAlbumArtist(ctx context.Context, arg UpdateAlbumArtistParams) error
 	UpdateAlbumCoverArt(ctx context.Context, arg UpdateAlbumCoverArtParams) error

@@ -3,10 +3,32 @@ package subsonic
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strconv"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/raloonsoc/sonora/internal/db/sqlc"
 	"github.com/raloonsoc/sonora/internal/rest"
 )
+
+func testPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+
+	dbURL := os.Getenv("SONORA_TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("SONORA_TEST_DATABASE_URL not set, skipping test that needs postgres")
+	}
+
+	pool, err := pgxpool.New(t.Context(), dbURL)
+	if err != nil {
+		t.Fatalf("connecting to test database: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}
 
 func TestScrobbleHandler_IncrementsPlayCount(t *testing.T) {
 	queries := testQueries(t)
@@ -14,7 +36,7 @@ func TestScrobbleHandler_IncrementsPlayCount(t *testing.T) {
 	track := seedArtistAlbumTrack(t, queries, "Track One")
 	h := &Handler{Queries: queries}
 
-	req := httptest.NewRequest(http.MethodGet, "/rest/scrobble?u=alice&id="+track.ID.String(), nil)
+	req := handlerRequest(t, queries, http.MethodGet, "/rest/scrobble?u=alice&c=TestPlayer&id="+track.ID.String())
 	rec := httptest.NewRecorder()
 	h.ScrobbleHandler(rec, req)
 
@@ -32,18 +54,169 @@ func TestScrobbleHandler_IncrementsPlayCount(t *testing.T) {
 	if !updated.LastPlayedAt.Valid {
 		t.Error("last_played_at was not set")
 	}
+
+	pool := testPool(t)
+	var count int
+	var client pgtype.Text
+	var title string
+	if err := pool.QueryRow(t.Context(), "SELECT COUNT(*), MAX(title), MAX(client) FROM play_events").Scan(&count, &title, &client); err != nil {
+		t.Fatalf("querying play_events: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("play_events count = %d, want 1", count)
+	}
+	if title != "Track One" {
+		t.Errorf("title = %q, want %q", title, "Track One")
+	}
+	if !client.Valid || client.String != "TestPlayer" {
+		t.Errorf("client = %v, want %q", client, "TestPlayer")
+	}
+}
+
+func TestScrobbleHandler_DedupsDuplicateScrobble(t *testing.T) {
+	queries := testQueries(t)
+	seedUser(t, queries, "alice", "pw")
+	track := seedArtistAlbumTrack(t, queries, "Track One")
+	h := &Handler{Queries: queries}
+
+	playedAt := time.Date(2026, time.May, 10, 14, 30, 0, 0, time.UTC)
+	url := "/rest/scrobble?u=alice&c=Loom&id=" + track.ID.String() + "&time=" + strconv.FormatInt(playedAt.UnixMilli(), 10)
+
+	for range 2 {
+		req := handlerRequest(t, queries, http.MethodGet, url)
+		rec := httptest.NewRecorder()
+		h.ScrobbleHandler(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+		}
+	}
+
+	pool := testPool(t)
+	var count int
+	if err := pool.QueryRow(t.Context(), "SELECT COUNT(*) FROM play_events").Scan(&count); err != nil {
+		t.Fatalf("querying play_events: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("play_events count = %d, want 1 after duplicate scrobble", count)
+	}
+}
+
+func TestScrobbleHandler_MultipleIDs(t *testing.T) {
+	queries := testQueries(t)
+	user := seedUser(t, queries, "alice", "pw")
+	track1 := seedArtistAlbumTrack(t, queries, "Track One")
+	track2 := seedArtistAlbumTrack(t, queries, "Track Two")
+	h := &Handler{Queries: queries}
+
+	t1 := time.Date(2026, time.June, 1, 10, 0, 0, 0, time.UTC)
+	url := "/rest/scrobble?u=alice&c=Feishin" +
+		"&id=" + track1.ID.String() +
+		"&id=" + track2.ID.String() +
+		"&time=" + strconv.FormatInt(t1.UnixMilli(), 10)
+
+	req := handlerRequest(t, queries, http.MethodGet, url)
+	rec := httptest.NewRecorder()
+	h.ScrobbleHandler(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	totals, err := queries.ListeningTotalsForUser(t.Context(), sqlc.ListeningTotalsForUserParams{
+		UserID:   user.ID,
+		FromTime: pgtype.Timestamptz{Time: time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC), Valid: true},
+		ToTime:   pgtype.Timestamptz{Time: time.Date(2027, time.January, 1, 0, 0, 0, 0, time.UTC), Valid: true},
+	})
+	if err != nil {
+		t.Fatalf("ListeningTotalsForUser: %v", err)
+	}
+	if totals.PlayCount != 2 {
+		t.Errorf("play_count = %d, want 2", totals.PlayCount)
+	}
+	if totals.DistinctTracks != 2 {
+		t.Errorf("distinct_tracks = %d, want 2", totals.DistinctTracks)
+	}
+
+	pool := testPool(t)
+	var track1Time time.Time
+	if err := pool.QueryRow(t.Context(), "SELECT played_at FROM play_events WHERE track_id = $1", track1.ID).Scan(&track1Time); err != nil {
+		t.Fatalf("querying track1 play_event: %v", err)
+	}
+	if !track1Time.Equal(t1) {
+		t.Errorf("track1 played_at = %v, want %v", track1Time, t1)
+	}
+}
+
+func TestScrobbleHandler_HistorySurvivesTrackDeletion(t *testing.T) {
+	queries := testQueries(t)
+	user := seedUser(t, queries, "alice", "pw")
+	artist, err := queries.CreateArtist(t.Context(), "The Band")
+	if err != nil {
+		t.Fatalf("CreateArtist: %v", err)
+	}
+	album, err := queries.CreateAlbum(t.Context(), sqlc.CreateAlbumParams{
+		Title:    "The Record",
+		ArtistID: artist.ID,
+	})
+	if err != nil {
+		t.Fatalf("CreateAlbum: %v", err)
+	}
+	track, err := queries.CreateTrack(t.Context(), sqlc.CreateTrackParams{
+		Title:           "Ephemeral Song",
+		AlbumID:         album.ID,
+		ArtistID:        artist.ID,
+		Genre:           "Indie",
+		DurationSeconds: 215,
+		Path:            "/music/ephemeral.flac",
+		Format:          "flac",
+	})
+	if err != nil {
+		t.Fatalf("CreateTrack: %v", err)
+	}
+
+	h := &Handler{Queries: queries}
+	playedAt := time.Date(2026, time.July, 4, 18, 0, 0, 0, time.UTC)
+	url := "/rest/scrobble?u=alice&id=" + track.ID.String() + "&time=" + strconv.FormatInt(playedAt.UnixMilli(), 10)
+	req := handlerRequest(t, queries, http.MethodGet, url)
+	rec := httptest.NewRecorder()
+	h.ScrobbleHandler(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	if err := queries.DeleteTrack(t.Context(), track.ID); err != nil {
+		t.Fatalf("DeleteTrack: %v", err)
+	}
+
+	pool := testPool(t)
+	var trackID pgtype.UUID
+	var title, artistName, albumName string
+	var genre pgtype.Text
+	var duration int32
+	if err := pool.QueryRow(t.Context(),
+		"SELECT track_id, title, artist_name, album_name, genre, duration_seconds FROM play_events WHERE user_id = $1",
+		user.ID,
+	).Scan(&trackID, &title, &artistName, &albumName, &genre, &duration); err != nil {
+		t.Fatalf("querying play_events after delete: %v", err)
+	}
+	if trackID.Valid {
+		t.Errorf("track_id = %v, want NULL after track deletion", trackID)
+	}
+	if title != "Ephemeral Song" || artistName != "The Band" || albumName != "The Record" || genre.String != "Indie" || duration != 215 {
+		t.Errorf("unexpected snapshot: title=%q artist=%q album=%q genre=%v duration=%d",
+			title, artistName, albumName, genre, duration)
+	}
 }
 
 // submission=false is how clients report "now playing" without counting it
 // as a completed play — Sonora must accept it as a no-op, not an error, and
-// must not touch play_count.
+// must not touch play_count or record a play event.
 func TestScrobbleHandler_SubmissionFalseIsNoOp(t *testing.T) {
 	queries := testQueries(t)
 	seedUser(t, queries, "alice", "pw")
 	track := seedArtistAlbumTrack(t, queries, "Track One")
 	h := &Handler{Queries: queries}
 
-	req := httptest.NewRequest(http.MethodGet, "/rest/scrobble?u=alice&id="+track.ID.String()+"&submission=false", nil)
+	req := handlerRequest(t, queries, http.MethodGet, "/rest/scrobble?u=alice&id="+track.ID.String()+"&submission=false")
 	rec := httptest.NewRecorder()
 	h.ScrobbleHandler(rec, req)
 
@@ -58,6 +231,15 @@ func TestScrobbleHandler_SubmissionFalseIsNoOp(t *testing.T) {
 	if updated.PlayCount != 0 {
 		t.Errorf("play_count = %d, want 0 (submission=false must not count as a play)", updated.PlayCount)
 	}
+
+	pool := testPool(t)
+	var count int
+	if err := pool.QueryRow(t.Context(), "SELECT COUNT(*) FROM play_events").Scan(&count); err != nil {
+		t.Fatalf("querying play_events: %v", err)
+	}
+	if count != 0 {
+		t.Errorf("play_events count = %d, want 0", count)
+	}
 }
 
 func TestScrobbleHandler_MissingID(t *testing.T) {
@@ -65,7 +247,7 @@ func TestScrobbleHandler_MissingID(t *testing.T) {
 	seedUser(t, queries, "alice", "pw")
 	h := &Handler{Queries: queries}
 
-	req := httptest.NewRequest(http.MethodGet, "/rest/scrobble?u=alice", nil)
+	req := handlerRequest(t, queries, http.MethodGet, "/rest/scrobble?u=alice")
 	rec := httptest.NewRecorder()
 	h.ScrobbleHandler(rec, req)
 
@@ -78,7 +260,7 @@ func TestScrobbleHandler_InvalidTime(t *testing.T) {
 	track := seedArtistAlbumTrack(t, queries, "Track One")
 	h := &Handler{Queries: queries}
 
-	req := httptest.NewRequest(http.MethodGet, "/rest/scrobble?u=alice&id="+track.ID.String()+"&time=not-a-number", nil)
+	req := handlerRequest(t, queries, http.MethodGet, "/rest/scrobble?u=alice&id="+track.ID.String()+"&time=not-a-number")
 	rec := httptest.NewRecorder()
 	h.ScrobbleHandler(rec, req)
 

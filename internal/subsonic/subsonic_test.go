@@ -35,7 +35,7 @@ func testQueries(t *testing.T) *sqlc.Queries {
 	}
 	t.Cleanup(pool.Close)
 
-	if _, err := pool.Exec(ctx, "TRUNCATE tracks, albums, artists, users, starred_items, ratings CASCADE"); err != nil {
+	if _, err := pool.Exec(ctx, "TRUNCATE play_events, tracks, albums, artists, users, starred_items, ratings CASCADE"); err != nil {
 		t.Fatalf("truncating tables: %v", err)
 	}
 
