@@ -10,7 +10,7 @@ Issues and pull requests are welcome. These rules keep them quick to review.
 - **Test the latest release** before you report a bug.
 - **Write in English or Spanish.**
 - **Remove secrets** from logs and URLs. Subsonic requests carry credentials in the `u`, `p`, `t` and `s` parameters.
-- **Security problems:** do not publish the details. Open an issue that only asks for a private contact.
+- **Security problems:** do not open an issue. [Report them privately](https://github.com/raloonsoc/sonora/security/advisories/new).
 
 ### Out of scope
 

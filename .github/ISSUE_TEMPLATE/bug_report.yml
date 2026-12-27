@@ -4,7 +4,7 @@ labels: [bug]
 body:
   - type: markdown
     attributes:
-      value: One bug per issue, in English or Spanish. For a security problem, do not include the details; only ask for a private contact.
+      value: One bug per issue, in English or Spanish. Report security problems [privately](https://github.com/raloonsoc/sonora/security/advisories/new), not here.
   - type: textarea
     id: what-happened
     attributes:
