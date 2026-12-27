@@ -349,6 +349,10 @@ go test -race -cover -p 1 ./...
 > [!IMPORTANT]
 > `-p 1` is required. Several test packages `TRUNCATE` shared tables in the same database, and running packages in parallel causes unrelated foreign-key failures. CI uses the same flag.
 
+## Contributing
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before you open an issue or a pull request.
+
 ## Related projects
 
 - [**Loom**](https://github.com/raloonsoc/loom): a native desktop player for Subsonic and OpenSubsonic servers, written in Rust with GPUI.
