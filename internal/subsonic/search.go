@@ -289,6 +289,10 @@ func (h *Handler) runSearch(ctx context.Context, user sqlc.User, request searchR
 		if err != nil {
 			return data, err
 		}
+		// Only the first page: later offsets count library rows.
+		if request.songOffset == 0 {
+			data.songs = append(data.songs, h.externalSongEntries(ctx, user, request.titleTerm, request.songLimit-len(data.songs))...)
+		}
 	}
 
 	return data, nil

@@ -84,8 +84,11 @@ func TestNewSongEntryJSONShape(t *testing.T) {
 	})
 
 	withoutContext := marshalJSONFields(t, newSongEntry(track, sqlc.Album{}, sqlc.Artist{}, nil, "", entryAnnotations{}))
-	if withoutContext["album"] != "" || withoutContext["artist"] != "" || withoutContext["coverArt"] != "" {
+	if withoutContext["album"] != "" || withoutContext["artist"] != "" {
 		t.Errorf("track without album/artist context should not invent metadata: %+v", withoutContext)
+	}
+	if _, present := withoutContext["coverArt"]; present {
+		t.Errorf("coverArt should be omitted when absent, got %v", withoutContext["coverArt"])
 	}
 }
 
@@ -111,8 +114,8 @@ func TestNewSongEntryXMLShape(t *testing.T) {
 		t.Fatalf("unmarshaling XML: %v", err)
 	}
 	assertXMLAttrs(t, decoded.Attrs, []string{
-		"id", "parent", "title", "isDir", "isVideo", "type", "albumId", "album",
-		"artistId", "artist", "coverArt", "duration", "bitRate", "bitDepth",
+		"id", "title", "isDir", "isVideo", "type", "album",
+		"artist", "duration", "bitRate", "bitDepth",
 		"samplingRate", "channelCount", "year", "genre", "size",
 		"suffix", "contentType", "path", "displayArtist", "starred",
 	})
@@ -130,8 +133,8 @@ func TestNewSongEntryXMLShape(t *testing.T) {
 		t.Fatalf("unmarshaling XML: %v", err)
 	}
 	assertXMLAttrs(t, decoded.Attrs, []string{
-		"id", "parent", "title", "isDir", "isVideo", "type", "albumId", "album",
-		"artistId", "artist", "coverArt", "duration", "bitRate", "bitDepth",
+		"id", "title", "isDir", "isVideo", "type", "album",
+		"artist", "duration", "bitRate", "bitDepth",
 		"samplingRate", "channelCount", "year", "genre", "size",
 		"suffix", "contentType", "path", "displayArtist",
 	})

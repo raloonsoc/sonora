@@ -87,7 +87,7 @@ func (h *Handler) serveCoverArt(w http.ResponseWriter, r *http.Request, entityID
 func (h *Handler) serveArtistImage(w http.ResponseWriter, r *http.Request, artistID pgtype.UUID) {
 	artist, err := h.Queries.GetArtist(r.Context(), artistID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		writeError(w, r, rest.CodeDataNotFound, "cover art not found")
+		h.serveExternalSongCover(w, r, artistID)
 		return
 	}
 	if err != nil {
@@ -99,4 +99,22 @@ func (h *Handler) serveArtistImage(w http.ResponseWriter, r *http.Request, artis
 		return
 	}
 	http.Redirect(w, r, artist.ImageUrl, http.StatusFound)
+}
+
+func (h *Handler) serveExternalSongCover(w http.ResponseWriter, r *http.Request, songID pgtype.UUID) {
+	user, ok := userFromContext(r)
+	if !ok || !h.canImport(user) {
+		writeError(w, r, rest.CodeDataNotFound, "cover art not found")
+		return
+	}
+	song, err := h.Importer.Song(r.Context(), songID)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && song.CoverUrl == "") {
+		writeError(w, r, rest.CodeDataNotFound, "cover art not found")
+		return
+	}
+	if err != nil {
+		writeError(w, r, rest.CodeGeneric, "internal error")
+		return
+	}
+	http.Redirect(w, r, song.CoverUrl, http.StatusFound)
 }

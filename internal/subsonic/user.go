@@ -123,6 +123,6 @@ func (h *Handler) GetUserHandler(w http.ResponseWriter, r *http.Request) {
 
 	encodeResponse(w, r, userSubsonicResponse{
 		baseResponse: newBaseResponse(),
-		User:         newUserEntry(user),
+		User:         h.newUserEntry(user),
 	})
 }

@@ -70,10 +70,10 @@ It is written in Go and ships as a single static binary, backed by PostgreSQL. N
 - **Multi-arch images** for `linux/amd64` and `linux/arm64` on `ghcr.io`, with `ffmpeg`, `ffprobe` and `chromaprint` bundled.
 - **Automatic migrations** on startup.
 - **Environment-only configuration**: no config files to mount.
-- **Read-only library**: Sonora never writes to your music. Covers and transcodes go to a separate cache.
+- **Read-only library**: Sonora never writes to your music unless you configure an [external source](docs/external-source.md). Covers and transcodes go to a separate cache.
 
 > [!NOTE]
-> Sonora serves a library you already own. There is no scraping, downloading or acquisition tooling, and that is a deliberate scope boundary.
+> Sonora can import songs from an [external source](docs/external-source.md) that you run and configure. It does not include, recommend or document any source, and that is a deliberate scope boundary.
 
 ## Getting started
 
@@ -136,7 +136,7 @@ docker compose exec sonora sonora create-user \
 Point any OpenSubsonic client at `http://<host>:4533` with those credentials. Your library appears as the watcher ingests it.
 
 > [!TIP]
-> Mount the library read-only (`:ro`), as above.
+> Mount the library read-only (`:ro`), as above, unless you use an [external source](docs/external-source.md).
 
 ### Image tags
 
@@ -180,6 +180,8 @@ Sonora is configured with **environment variables only**.
 | `SONORA_LYRICS_LRCLIB_FALLBACK` | `true` | Query LRCLIB when no local `.lrc` exists. Set `false` to stay fully offline. |
 | `SONORA_ARTIST_IMAGES` | `true` | Look up artist photos on Deezer in the background. Set `false` to keep photo lookups disabled. |
 | `SONORA_EXTERNAL_INFO` | `true` | Use Deezer for similar artists, similar songs, top songs and album art. Set `false` to keep these endpoints local-only with no network lookups. |
+| `SONORA_SOURCE_URL` | *(empty)* | Base URL of your own [external source](docs/external-source.md). Empty disables imports. |
+| `SONORA_SOURCE_TOKEN` | *(empty)* | Bearer token sent to the external source. |
 
 `SONORA_LIBRARY_HOST_PATH` and `SONORA_CACHE_HOST_PATH` control the bind mounts of the bundled compose file. See [`deploy/.env.example`](deploy/.env.example).
 
@@ -276,7 +278,7 @@ These endpoints return a normal Subsonic error envelope (code 0) with a one-line
 
 | Endpoints | Why |
 |---|---|
-| `getPodcasts`, `getNewestPodcasts`, `refreshPodcasts`, `createPodcastChannel`, `deletePodcastChannel`, `deletePodcastEpisode`, `downloadPodcastEpisode`, `getPodcastEpisode` | Sonora only manages the existing library and never downloads content. |
+| `getPodcasts`, `getNewestPodcasts`, `refreshPodcasts`, `createPodcastChannel`, `deletePodcastChannel`, `deletePodcastEpisode`, `downloadPodcastEpisode`, `getPodcastEpisode` | No podcast library. |
 | `jukeboxControl` | No server-side audio output. |
 | `getVideos`, `getVideoInfo`, `hls`, `getCaptions` | No video library. |
 
@@ -288,6 +290,7 @@ These endpoints return a normal Subsonic error envelope (code 0) with a one-line
 | `internal/config` | Environment configuration. |
 | `internal/deezer` | Deezer public API client with exact-name matching and response caching. |
 | `internal/ingest` | Watcher, `ffprobe`, fingerprinting, ReplayGain, cover art and artist photos. |
+| `internal/source` | External source client and importer. |
 | `internal/db` | Migrations and `sqlc`-generated queries. |
 | `internal/domain` | Core models. |
 | `internal/streaming` | Range handling, transcoding and the transcode cache. |

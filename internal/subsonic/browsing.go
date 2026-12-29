@@ -80,16 +80,16 @@ type replayGainEntry struct {
 
 type songEntry struct {
 	ID            string           `json:"id" xml:"id,attr"`
-	Parent        string           `json:"parent" xml:"parent,attr"`
+	Parent        string           `json:"parent,omitempty" xml:"parent,attr,omitempty"`
 	Title         string           `json:"title" xml:"title,attr"`
 	IsDir         bool             `json:"isDir" xml:"isDir,attr"`
 	IsVideo       bool             `json:"isVideo" xml:"isVideo,attr"`
 	Type          string           `json:"type" xml:"type,attr"`
-	AlbumID       string           `json:"albumId" xml:"albumId,attr"`
+	AlbumID       string           `json:"albumId,omitempty" xml:"albumId,attr,omitempty"`
 	Album         string           `json:"album" xml:"album,attr"`
-	ArtistID      string           `json:"artistId" xml:"artistId,attr"`
+	ArtistID      string           `json:"artistId,omitempty" xml:"artistId,attr,omitempty"`
 	Artist        string           `json:"artist" xml:"artist,attr"`
-	CoverArt      string           `json:"coverArt" xml:"coverArt,attr"`
+	CoverArt      string           `json:"coverArt,omitempty" xml:"coverArt,attr,omitempty"`
 	Duration      int              `json:"duration" xml:"duration,attr"`
 	BitRate       int              `json:"bitRate" xml:"bitRate,attr"`
 	BitDepth      int              `json:"bitDepth" xml:"bitDepth,attr"`
@@ -299,14 +299,23 @@ func (h *Handler) GetSongHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	track, err := h.Queries.GetTrack(r.Context(), trackId)
-	if err != nil {
-		writeError(w, r, rest.CodeDataNotFound, "song not found")
+	user, ok := currentUser(w, r)
+	if !ok {
 		return
 	}
 
-	user, ok := currentUser(w, r)
-	if !ok {
+	track, err := h.Queries.GetTrack(r.Context(), trackId)
+	if err != nil {
+		if h.canImport(user) {
+			if song, err := h.Importer.Song(r.Context(), trackId); err == nil {
+				encodeResponse(w, r, songSubsonicResponse{
+					baseResponse: newBaseResponse(),
+					Song:         newExternalSongEntry(song),
+				})
+				return
+			}
+		}
+		writeError(w, r, rest.CodeDataNotFound, "song not found")
 		return
 	}
 

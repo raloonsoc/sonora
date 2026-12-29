@@ -560,6 +560,46 @@ func (q *Queries) ListTracksByIDs(ctx context.Context, dollar_1 []pgtype.UUID) (
 	return items, nil
 }
 
+const listTracksByLowerTitles = `-- name: ListTracksByLowerTitles :many
+SELECT tracks.id, tracks.title, tracks.duration_seconds, artists.name AS artist_name
+FROM tracks
+JOIN track_artists ON track_artists.track_id = tracks.id
+JOIN artists ON artists.id = track_artists.artist_id
+WHERE lower(tracks.title) = ANY($1::text[])
+`
+
+type ListTracksByLowerTitlesRow struct {
+	ID              pgtype.UUID `json:"id"`
+	Title           string      `json:"title"`
+	DurationSeconds int32       `json:"duration_seconds"`
+	ArtistName      string      `json:"artist_name"`
+}
+
+func (q *Queries) ListTracksByLowerTitles(ctx context.Context, titles []string) ([]ListTracksByLowerTitlesRow, error) {
+	rows, err := q.db.Query(ctx, listTracksByLowerTitles, titles)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTracksByLowerTitlesRow
+	for rows.Next() {
+		var i ListTracksByLowerTitlesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.DurationSeconds,
+			&i.ArtistName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTracksForScan = `-- name: ListTracksForScan :many
 SELECT path, size_bytes, file_mod_time FROM tracks
 `
@@ -741,13 +781,13 @@ INSERT INTO tracks (
     title, album_id, artist_id, genre, track_number, disc_number,
     duration_seconds, path, format, replay_gain_track_db,
     bit_depth, sample_rate, channels, bit_rate, size_bytes, fingerprint,
-    file_mod_time
+    file_mod_time, id
 )
 VALUES (
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9, $10,
     $11, $12, $13, $14, $15, $16,
-    $17
+    $17, COALESCE($18::uuid, gen_random_uuid())
 )
 ON CONFLICT (path) DO UPDATE SET
     title = EXCLUDED.title,
@@ -787,6 +827,7 @@ type UpsertTrackParams struct {
 	SizeBytes         int64         `json:"size_bytes"`
 	Fingerprint       string        `json:"fingerprint"`
 	FileModTime       pgtype.Int8   `json:"file_mod_time"`
+	ID                pgtype.UUID   `json:"id"`
 }
 
 func (q *Queries) UpsertTrack(ctx context.Context, arg UpsertTrackParams) (Track, error) {
@@ -808,6 +849,7 @@ func (q *Queries) UpsertTrack(ctx context.Context, arg UpsertTrackParams) (Track
 		arg.SizeBytes,
 		arg.Fingerprint,
 		arg.FileModTime,
+		arg.ID,
 	)
 	var i Track
 	err := row.Scan(

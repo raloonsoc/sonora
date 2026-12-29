@@ -49,7 +49,7 @@ func TestGetUserHandler_ReflectsAdminFlag(t *testing.T) {
 		t.Error("videoConversionRole is missing from the user response")
 	}
 
-	body, err := xml.Marshal(newUserEntry(sqlc.User{Username: "admin"}))
+	body, err := xml.Marshal((&Handler{}).newUserEntry(sqlc.User{Username: "admin"}))
 	if err != nil {
 		t.Fatalf("marshaling user XML: %v", err)
 	}

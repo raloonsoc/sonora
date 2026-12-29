@@ -194,3 +194,17 @@ func TestParseLogLevel_InvalidFallsBackToInfo(t *testing.T) {
 		}
 	}
 }
+
+func TestLoad_ExternalSourceIsOffByDefault(t *testing.T) {
+	t.Setenv("SONORA_DATABASE_URL", "postgres://sonora:sonora@postgres:5432/sonora?sslmode=disable")
+	t.Setenv("SONORA_SECRET_KEY", "some-secret")
+	t.Setenv("SONORA_SOURCE_URL", "")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.SourceURL != "" {
+		t.Errorf("SourceURL = %q, want empty", cfg.SourceURL)
+	}
+}

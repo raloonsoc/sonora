@@ -206,6 +206,16 @@ func ProcessFile(ctx context.Context, path string, queries *sqlc.Queries, coverA
 			slog.Warn("ingest: possible duplicate track detected", "path", path, "duplicated_of", existing.Path)
 		}
 	}
+
+	// An imported song keeps the id clients saw in search results.
+	var importedID pgtype.UUID
+	if existingTrack == nil {
+		importedID, err = queries.GetExternalSongIDByPath(ctx, path)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("ingest: looking up imported song %s: %w", path, err)
+		}
+	}
+
 	upsertedTrack, err := queries.UpsertTrack(ctx, sqlc.UpsertTrackParams{
 		Title:             track.Title,
 		AlbumID:           album.ID,
@@ -224,6 +234,7 @@ func ProcessFile(ctx context.Context, path string, queries *sqlc.Queries, coverA
 		SizeBytes:         track.SizeBytes,
 		Fingerprint:       fingerprint,
 		FileModTime:       pgtype.Int8{Int64: incompleteModTime, Valid: true},
+		ID:                importedID,
 	})
 
 	if err != nil {

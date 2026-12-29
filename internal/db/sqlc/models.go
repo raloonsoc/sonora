@@ -41,6 +41,22 @@ type ChatMessage struct {
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }
 
+type ExternalSong struct {
+	ID              pgtype.UUID        `json:"id"`
+	SourceID        string             `json:"source_id"`
+	Artist          string             `json:"artist"`
+	Title           string             `json:"title"`
+	Album           string             `json:"album"`
+	DurationSeconds int32              `json:"duration_seconds"`
+	Format          string             `json:"format"`
+	BitRate         int32              `json:"bit_rate"`
+	CoverUrl        string             `json:"cover_url"`
+	State           string             `json:"state"`
+	Error           string             `json:"error"`
+	Path            string             `json:"path"`
+	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+}
+
 type InternetRadioStation struct {
 	ID          pgtype.UUID        `json:"id"`
 	Name        string             `json:"name"`
@@ -162,4 +178,5 @@ type User struct {
 	IsAdmin                   bool               `json:"is_admin"`
 	CreatedAt                 pgtype.Timestamptz `json:"created_at"`
 	PasswordSubsonicEncrypted []byte             `json:"password_subsonic_encrypted"`
+	UploadRole                bool               `json:"upload_role"`
 }
