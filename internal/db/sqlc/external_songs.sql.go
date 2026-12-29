@@ -88,16 +88,21 @@ func (q *Queries) GetExternalSong(ctx context.Context, id pgtype.UUID) (External
 	return i, err
 }
 
-const getExternalSongIDByPath = `-- name: GetExternalSongIDByPath :one
-SELECT id FROM external_songs
+const getExternalSongByPath = `-- name: GetExternalSongByPath :one
+SELECT id, cover_url FROM external_songs
 WHERE path = $1 AND path != ''
 `
 
-func (q *Queries) GetExternalSongIDByPath(ctx context.Context, path string) (pgtype.UUID, error) {
-	row := q.db.QueryRow(ctx, getExternalSongIDByPath, path)
-	var id pgtype.UUID
-	err := row.Scan(&id)
-	return id, err
+type GetExternalSongByPathRow struct {
+	ID       pgtype.UUID `json:"id"`
+	CoverUrl string      `json:"cover_url"`
+}
+
+func (q *Queries) GetExternalSongByPath(ctx context.Context, path string) (GetExternalSongByPathRow, error) {
+	row := q.db.QueryRow(ctx, getExternalSongByPath, path)
+	var i GetExternalSongByPathRow
+	err := row.Scan(&i.ID, &i.CoverUrl)
+	return i, err
 }
 
 const queueExternalSong = `-- name: QueueExternalSong :exec

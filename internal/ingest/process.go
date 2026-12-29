@@ -180,12 +180,34 @@ func ProcessFile(ctx context.Context, path string, queries *sqlc.Queries, coverA
 		}
 	}
 
+	// An imported song keeps the id clients saw in search results and can
+	// supply cover art when the audio container carries none (such as Opus).
+	var importedID pgtype.UUID
+	var externalCoverURL string
+	if imported, err := queries.GetExternalSongByPath(ctx, path); err == nil {
+		if existingTrack == nil {
+			importedID = imported.ID
+		}
+		externalCoverURL = imported.CoverUrl
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("ingest: looking up imported song %s: %w", path, err)
+	}
+
 	coverPath := filepath.Join(coverArtDir, album.ID.String()+".jpg")
 	if err := extractCoverArt(path, coverPath); err != nil {
 		// The album already has a cover from an earlier track; searching
 		// again for every track only repeats the same lookups.
 		if album.CoverArtPath == "" {
-			fetchFallbackCover(ctx, queries, album.ID, albumArtistName, albumTitle, coverPath)
+			if externalCoverURL != "" && DownloadCoverArt(ctx, externalCoverURL, coverPath) == nil {
+				if err := queries.UpdateAlbumCoverArt(ctx, sqlc.UpdateAlbumCoverArtParams{
+					ID:           album.ID,
+					CoverArtPath: coverPath,
+				}); err != nil {
+					slog.Error("ingest: saving cover art path failed", "error", err)
+				}
+			} else {
+				fetchFallbackCover(ctx, queries, album.ID, albumArtistName, albumTitle, coverPath)
+			}
 		}
 	} else if err := queries.UpdateAlbumCoverArt(ctx, sqlc.UpdateAlbumCoverArtParams{
 		ID:           album.ID,
@@ -204,15 +226,6 @@ func ProcessFile(ctx context.Context, path string, queries *sqlc.Queries, coverA
 			ExcludePath: path,
 		}); err == nil {
 			slog.Warn("ingest: possible duplicate track detected", "path", path, "duplicated_of", existing.Path)
-		}
-	}
-
-	// An imported song keeps the id clients saw in search results.
-	var importedID pgtype.UUID
-	if existingTrack == nil {
-		importedID, err = queries.GetExternalSongIDByPath(ctx, path)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("ingest: looking up imported song %s: %w", path, err)
 		}
 	}
 

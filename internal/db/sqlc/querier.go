@@ -50,7 +50,7 @@ type Querier interface {
 	GetArtist(ctx context.Context, id pgtype.UUID) (Artist, error)
 	GetArtistByName(ctx context.Context, name string) (Artist, error)
 	GetExternalSong(ctx context.Context, id pgtype.UUID) (ExternalSong, error)
-	GetExternalSongIDByPath(ctx context.Context, path string) (pgtype.UUID, error)
+	GetExternalSongByPath(ctx context.Context, path string) (GetExternalSongByPathRow, error)
 	GetLibraryLastModified(ctx context.Context) (pgtype.Timestamptz, error)
 	GetMostFrequentAlbumTrackArtist(ctx context.Context, albumID pgtype.UUID) (pgtype.UUID, error)
 	GetPlayQueue(ctx context.Context, userID pgtype.UUID) (PlayQueue, error)

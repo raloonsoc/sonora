@@ -16,8 +16,8 @@ RETURNING *;
 SELECT * FROM external_songs
 WHERE id = $1;
 
--- name: GetExternalSongIDByPath :one
-SELECT id FROM external_songs
+-- name: GetExternalSongByPath :one
+SELECT id, cover_url FROM external_songs
 WHERE path = $1 AND path != '';
 
 -- name: QueueExternalSong :exec
