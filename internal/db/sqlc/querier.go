@@ -13,6 +13,9 @@ import (
 type Querier interface {
 	AddPlaylistTrack(ctx context.Context, arg AddPlaylistTrackParams) (PlaylistTrack, error)
 	AddShareEntry(ctx context.Context, arg AddShareEntryParams) error
+	// Newest first: the last song somebody pressed play on is the one they are
+	// waiting for.
+	ClaimNextExternalSong(ctx context.Context) (ExternalSong, error)
 	ClearPlaylistTracks(ctx context.Context, playlistID pgtype.UUID) error
 	CountAlbumsByArtistIDs(ctx context.Context, dollar_1 []pgtype.UUID) ([]CountAlbumsByArtistIDsRow, error)
 	CreateAlbum(ctx context.Context, arg CreateAlbumParams) (Album, error)
@@ -34,6 +37,7 @@ type Querier interface {
 	DeletePlayQueueTracks(ctx context.Context, userID pgtype.UUID) error
 	DeletePlaylist(ctx context.Context, id pgtype.UUID) error
 	DeleteShare(ctx context.Context, id pgtype.UUID) (int64, error)
+	DeleteStaleExternalSongs(ctx context.Context, updatedAt pgtype.Timestamptz) error
 	DeleteTrack(ctx context.Context, id pgtype.UUID) error
 	DeleteTrackArtistsByTrack(ctx context.Context, trackID pgtype.UUID) error
 	DeleteTrackByPath(ctx context.Context, path string) (pgtype.UUID, error)
@@ -45,6 +49,8 @@ type Querier interface {
 	GetAlbumWithStats(ctx context.Context, id pgtype.UUID) (GetAlbumWithStatsRow, error)
 	GetArtist(ctx context.Context, id pgtype.UUID) (Artist, error)
 	GetArtistByName(ctx context.Context, name string) (Artist, error)
+	GetExternalSong(ctx context.Context, id pgtype.UUID) (ExternalSong, error)
+	GetExternalSongByPath(ctx context.Context, path string) (GetExternalSongByPathRow, error)
 	GetLibraryLastModified(ctx context.Context) (pgtype.Timestamptz, error)
 	GetMostFrequentAlbumTrackArtist(ctx context.Context, albumID pgtype.UUID) (pgtype.UUID, error)
 	GetPlayQueue(ctx context.Context, userID pgtype.UUID) (PlayQueue, error)
@@ -99,11 +105,13 @@ type Querier interface {
 	ListTracksByArtistIDIncludingFeatured(ctx context.Context, artistID pgtype.UUID) ([]Track, error)
 	ListTracksByGenre(ctx context.Context, arg ListTracksByGenreParams) ([]Track, error)
 	ListTracksByIDs(ctx context.Context, dollar_1 []pgtype.UUID) ([]Track, error)
+	ListTracksByLowerTitles(ctx context.Context, titles []string) ([]ListTracksByLowerTitlesRow, error)
 	ListTracksForScan(ctx context.Context) ([]ListTracksForScanRow, error)
 	ListUsers(ctx context.Context) ([]User, error)
 	ListeningTotalsForUser(ctx context.Context, arg ListeningTotalsForUserParams) (ListeningTotalsForUserRow, error)
 	MoveAlbumContents(ctx context.Context, arg MoveAlbumContentsParams) error
 	PlaysByDayForUser(ctx context.Context, arg PlaysByDayForUserParams) ([]PlaysByDayForUserRow, error)
+	QueueExternalSong(ctx context.Context, id pgtype.UUID) error
 	RecordShareVisit(ctx context.Context, id pgtype.UUID) error
 	RemovePlaylistTrack(ctx context.Context, arg RemovePlaylistTrackParams) error
 	RemoveRating(ctx context.Context, arg RemoveRatingParams) error
@@ -112,6 +120,7 @@ type Querier interface {
 	// same key would collide inside a single statement. There is no ON CONFLICT on
 	// purpose: it would let two concurrent replacements merge into one list.
 	ReplacePlaylistTracks(ctx context.Context, arg ReplacePlaylistTracksParams) (Playlist, error)
+	RequeueInterruptedExternalSongs(ctx context.Context) error
 	ScrobbleTrack(ctx context.Context, arg ScrobbleTrackParams) error
 	SearchAlbums(ctx context.Context, arg SearchAlbumsParams) ([]Album, error)
 	SearchArtists(ctx context.Context, arg SearchArtistsParams) ([]Artist, error)
@@ -120,6 +129,10 @@ type Querier interface {
 	SetAlbumArtistToMostFrequent(ctx context.Context, id pgtype.UUID) error
 	SetArtistDeezerID(ctx context.Context, arg SetArtistDeezerIDParams) error
 	SetArtistImage(ctx context.Context, arg SetArtistImageParams) error
+	SetExternalSongFailed(ctx context.Context, arg SetExternalSongFailedParams) error
+	// A path belongs to one song, so any song that used it before loses it.
+	SetExternalSongPath(ctx context.Context, arg SetExternalSongPathParams) error
+	SetExternalSongReady(ctx context.Context, id pgtype.UUID) error
 	SetRating(ctx context.Context, arg SetRatingParams) error
 	SetTrackFileModTime(ctx context.Context, arg SetTrackFileModTimeParams) error
 	ShareContainsTrack(ctx context.Context, arg ShareContainsTrackParams) (bool, error)
@@ -140,7 +153,9 @@ type Querier interface {
 	UpdateShare(ctx context.Context, arg UpdateShareParams) (int64, error)
 	UpdateUserAdmin(ctx context.Context, arg UpdateUserAdminParams) error
 	UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error
+	UpdateUserUploadRole(ctx context.Context, arg UpdateUserUploadRoleParams) error
 	UpsertBookmark(ctx context.Context, arg UpsertBookmarkParams) (Bookmark, error)
+	UpsertExternalSong(ctx context.Context, arg UpsertExternalSongParams) (ExternalSong, error)
 	UpsertPlayQueue(ctx context.Context, arg UpsertPlayQueueParams) error
 	UpsertTrack(ctx context.Context, arg UpsertTrackParams) (Track, error)
 }

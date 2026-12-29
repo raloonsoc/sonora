@@ -12,9 +12,9 @@ import (
 )
 
 const createUser = `-- name: CreateUser :one
-INSERT INTO users (username, password_encrypted, password_subsonic_encrypted, is_admin)
-VALUES ($1, $2, $3, $4)
-RETURNING id, username, password_encrypted, is_admin, created_at, password_subsonic_encrypted
+INSERT INTO users (username, password_encrypted, password_subsonic_encrypted, is_admin, upload_role)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id, username, password_encrypted, is_admin, created_at, password_subsonic_encrypted, upload_role
 `
 
 type CreateUserParams struct {
@@ -22,6 +22,7 @@ type CreateUserParams struct {
 	PasswordEncrypted         []byte `json:"password_encrypted"`
 	PasswordSubsonicEncrypted []byte `json:"password_subsonic_encrypted"`
 	IsAdmin                   bool   `json:"is_admin"`
+	UploadRole                bool   `json:"upload_role"`
 }
 
 func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, error) {
@@ -30,6 +31,7 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		arg.PasswordEncrypted,
 		arg.PasswordSubsonicEncrypted,
 		arg.IsAdmin,
+		arg.UploadRole,
 	)
 	var i User
 	err := row.Scan(
@@ -39,6 +41,7 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.IsAdmin,
 		&i.CreatedAt,
 		&i.PasswordSubsonicEncrypted,
+		&i.UploadRole,
 	)
 	return i, err
 }
@@ -54,7 +57,7 @@ func (q *Queries) DeleteUser(ctx context.Context, id pgtype.UUID) error {
 }
 
 const getUser = `-- name: GetUser :one
-SELECT id, username, password_encrypted, is_admin, created_at, password_subsonic_encrypted FROM users
+SELECT id, username, password_encrypted, is_admin, created_at, password_subsonic_encrypted, upload_role FROM users
 WHERE id = $1
 `
 
@@ -68,12 +71,13 @@ func (q *Queries) GetUser(ctx context.Context, id pgtype.UUID) (User, error) {
 		&i.IsAdmin,
 		&i.CreatedAt,
 		&i.PasswordSubsonicEncrypted,
+		&i.UploadRole,
 	)
 	return i, err
 }
 
 const getUserByUsername = `-- name: GetUserByUsername :one
-SELECT id, username, password_encrypted, is_admin, created_at, password_subsonic_encrypted FROM users
+SELECT id, username, password_encrypted, is_admin, created_at, password_subsonic_encrypted, upload_role FROM users
 WHERE username = $1
 `
 
@@ -87,12 +91,13 @@ func (q *Queries) GetUserByUsername(ctx context.Context, username string) (User,
 		&i.IsAdmin,
 		&i.CreatedAt,
 		&i.PasswordSubsonicEncrypted,
+		&i.UploadRole,
 	)
 	return i, err
 }
 
 const listUsers = `-- name: ListUsers :many
-SELECT id, username, password_encrypted, is_admin, created_at, password_subsonic_encrypted FROM users
+SELECT id, username, password_encrypted, is_admin, created_at, password_subsonic_encrypted, upload_role FROM users
 ORDER BY username
 `
 
@@ -112,6 +117,7 @@ func (q *Queries) ListUsers(ctx context.Context) ([]User, error) {
 			&i.IsAdmin,
 			&i.CreatedAt,
 			&i.PasswordSubsonicEncrypted,
+			&i.UploadRole,
 		); err != nil {
 			return nil, err
 		}
@@ -153,5 +159,21 @@ type UpdateUserPasswordParams struct {
 
 func (q *Queries) UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error {
 	_, err := q.db.Exec(ctx, updateUserPassword, arg.ID, arg.PasswordEncrypted, arg.PasswordSubsonicEncrypted)
+	return err
+}
+
+const updateUserUploadRole = `-- name: UpdateUserUploadRole :exec
+UPDATE users
+SET upload_role = $2
+WHERE id = $1
+`
+
+type UpdateUserUploadRoleParams struct {
+	ID         pgtype.UUID `json:"id"`
+	UploadRole bool        `json:"upload_role"`
+}
+
+func (q *Queries) UpdateUserUploadRole(ctx context.Context, arg UpdateUserUploadRoleParams) error {
+	_, err := q.db.Exec(ctx, updateUserUploadRole, arg.ID, arg.UploadRole)
 	return err
 }

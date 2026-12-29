@@ -125,6 +125,7 @@ func NewRouter(subsonicHandler *Handler, streamHandler *streaming.Handler) *http
 	}
 
 	streamHandler.OnStreamStart = subsonicHandler.noteStreamStart
+	streamHandler.ImportMissing = subsonicHandler.importMissingTrack
 
 	return mux
 }

@@ -27,7 +27,7 @@ type usersElement struct {
 // newUserEntry maps Sonora's single is_admin flag onto the Subsonic role set.
 // Subsonic clients read the individual roles, so the ones Sonora effectively
 // grants to every user are reported as true.
-func newUserEntry(user sqlc.User) userEntry {
+func (h *Handler) newUserEntry(user sqlc.User) userEntry {
 	return userEntry{
 		Username:          user.Username,
 		AdminRole:         user.IsAdmin,
@@ -36,6 +36,7 @@ func newUserEntry(user sqlc.User) userEntry {
 		DownloadRole:      true,
 		PlaylistRole:      true,
 		CoverArtRole:      true,
+		UploadRole:        h.canImport(user),
 		CommentRole:       true,
 		ShareRole:         true,
 		ScrobblingEnabled: true,
@@ -67,7 +68,7 @@ func (h *Handler) GetUsersHandler(w http.ResponseWriter, r *http.Request) {
 
 	entries := make([]userEntry, 0, len(users))
 	for _, user := range users {
-		entries = append(entries, newUserEntry(user))
+		entries = append(entries, h.newUserEntry(user))
 	}
 
 	encodeResponse(w, r, usersSubsonicResponse{
@@ -103,6 +104,7 @@ func (h *Handler) CreateUserHandler(w http.ResponseWriter, r *http.Request) {
 		PasswordEncrypted:         hashed,
 		PasswordSubsonicEncrypted: encrypted,
 		IsAdmin:                   paramBool(r, "adminRole"),
+		UploadRole:                paramBool(r, "uploadRole"),
 	}); err != nil {
 		if isUniqueViolation(err) {
 			writeError(w, r, rest.CodeGeneric, "user already exists")
@@ -144,6 +146,21 @@ func (h *Handler) UpdateUserHandler(w http.ResponseWriter, r *http.Request) {
 		if err := h.Queries.UpdateUserAdmin(r.Context(), sqlc.UpdateUserAdminParams{
 			ID:      user.ID,
 			IsAdmin: isAdmin,
+		}); err != nil {
+			writeError(w, r, rest.CodeGeneric, "internal error")
+			return
+		}
+	}
+
+	if raw := param(r, "uploadRole"); raw != "" {
+		uploadRole, err := strconv.ParseBool(raw)
+		if err != nil {
+			writeError(w, r, rest.CodeGeneric, "invalid uploadRole")
+			return
+		}
+		if err := h.Queries.UpdateUserUploadRole(r.Context(), sqlc.UpdateUserUploadRoleParams{
+			ID:         user.ID,
+			UploadRole: uploadRole,
 		}); err != nil {
 			writeError(w, r, rest.CodeGeneric, "internal error")
 			return

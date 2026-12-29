@@ -16,7 +16,7 @@ Issues and pull requests are welcome. These rules keep them quick to review.
 
 These requests will be closed:
 
-- Downloading, scraping or acquiring music. Sonora only manages a library you already have.
+- Sources of music: scrapers, downloaders, or adapters and instructions for a specific service. Sonora only defines the [contract](docs/external-source.md) a user's own source implements.
 - Podcasts, jukebox and video.
 - Configuration files. Sonora is configured with environment variables only.
 

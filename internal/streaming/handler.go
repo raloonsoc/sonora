@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/raloonsoc/sonora/internal/db/sqlc"
 	"github.com/raloonsoc/sonora/internal/rest"
@@ -22,6 +23,17 @@ type Handler struct {
 	// track. The Subsonic router uses it to record now-playing state without
 	// this package importing subsonic.
 	OnStreamStart func(*http.Request, sqlc.Track)
+	// ImportMissing, when set, may bring a track that is not in the library
+	// yet. It blocks until the track is ready to be served.
+	ImportMissing func(*http.Request, pgtype.UUID) (sqlc.Track, error)
+}
+
+func (h *Handler) track(r *http.Request, id pgtype.UUID) (sqlc.Track, error) {
+	track, err := h.Queries.GetTrack(r.Context(), id)
+	if errors.Is(err, pgx.ErrNoRows) && h.ImportMissing != nil {
+		return h.ImportMissing(r, id)
+	}
+	return track, err
 }
 
 func (h *Handler) StreamHandler(w http.ResponseWriter, r *http.Request) {
@@ -37,7 +49,7 @@ func (h *Handler) StreamHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	track, err := h.Queries.GetTrack(r.Context(), trackID)
+	track, err := h.track(r, trackID)
 	if err != nil {
 		rest.WriteError(w, r, rest.CodeDataNotFound, "track not found")
 		return
@@ -149,7 +161,7 @@ func (h *Handler) DownloadHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	track, err := h.Queries.GetTrack(r.Context(), trackID)
+	track, err := h.track(r, trackID)
 	if err != nil {
 		rest.WriteError(w, r, rest.CodeDataNotFound, "track not found")
 		return

@@ -7,6 +7,7 @@ import (
 	"github.com/raloonsoc/sonora/internal/db/sqlc"
 	"github.com/raloonsoc/sonora/internal/deezer"
 	"github.com/raloonsoc/sonora/internal/ingest"
+	"github.com/raloonsoc/sonora/internal/source"
 )
 
 type Handler struct {
@@ -19,6 +20,7 @@ type Handler struct {
 	ScanStatus           *ingest.ScanStatus
 	ScanTrigger          chan<- struct{}
 	PublicURL            string
+	Importer             *source.Importer // nil without an external source
 	nowPlaying           nowPlayingTracker
 }
 

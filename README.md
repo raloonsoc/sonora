@@ -48,7 +48,8 @@ It is written in Go and ships as a single static binary, backed by PostgreSQL. N
 ### A library that organizes itself
 
 - **Polling watcher** that picks up new files on a configurable interval and behaves the same natively or inside a container.
-- **Metadata** read with `ffprobe` from `.flac`, `.mp3`, `.m4a`, `.aac`, `.opus`, `.ogg`, `.wav`, `.mka` and audio-only `.mp4`.
+- **Metadata** read with `ffprobe` from `.flac`, `.mp3`, `.m4a`, `.aac`, `.opus`, `.ogg`, `.wav`, `.mka` and audio-only `.mp4` (including stream-level tags in Ogg/Opus containers).
+- **Optional external source** via a small [HTTP contract](docs/external-source.md): search results from a service you run appear alongside your library with instant cover art, and playing one imports it on demand through a priority ingestion queue without waiting behind background scans.
 - **Cover art** from embedded pictures, with iTunes and Deezer search as a fallback. A search result is only used when its title matches and its artist matches (or it is the only artist with an album of that title), so a fuzzy hit never becomes the wrong cover.
 - **Artist photos** from Deezer's public search, looked up in the background and served as OpenSubsonic `artistImageUrl`.
 - **External metadata** such as similar artists and songs, top songs and album art from Deezer, with local-only fallbacks.
@@ -70,10 +71,10 @@ It is written in Go and ships as a single static binary, backed by PostgreSQL. N
 - **Multi-arch images** for `linux/amd64` and `linux/arm64` on `ghcr.io`, with `ffmpeg`, `ffprobe` and `chromaprint` bundled.
 - **Automatic migrations** on startup.
 - **Environment-only configuration**: no config files to mount.
-- **Read-only library**: Sonora never writes to your music. Covers and transcodes go to a separate cache.
+- **Read-only library**: Sonora never writes to your music unless you configure an [external source](docs/external-source.md). Covers and transcodes go to a separate cache.
 
 > [!NOTE]
-> Sonora serves a library you already own. There is no scraping, downloading or acquisition tooling, and that is a deliberate scope boundary.
+> Sonora can import songs from an [external source](docs/external-source.md) that you run and configure. It does not include, recommend or document any source, and that is a deliberate scope boundary.
 
 ## Getting started
 
@@ -136,7 +137,7 @@ docker compose exec sonora sonora create-user \
 Point any OpenSubsonic client at `http://<host>:4533` with those credentials. Your library appears as the watcher ingests it.
 
 > [!TIP]
-> Mount the library read-only (`:ro`), as above.
+> Mount the library read-only (`:ro`), as above, unless you use an [external source](docs/external-source.md).
 
 ### Image tags
 
@@ -180,6 +181,8 @@ Sonora is configured with **environment variables only**.
 | `SONORA_LYRICS_LRCLIB_FALLBACK` | `true` | Query LRCLIB when no local `.lrc` exists. Set `false` to stay fully offline. |
 | `SONORA_ARTIST_IMAGES` | `true` | Look up artist photos on Deezer in the background. Set `false` to keep photo lookups disabled. |
 | `SONORA_EXTERNAL_INFO` | `true` | Use Deezer for similar artists, similar songs, top songs and album art. Set `false` to keep these endpoints local-only with no network lookups. |
+| `SONORA_SOURCE_URL` | *(empty)* | Base URL of your own [external source](docs/external-source.md). Empty disables imports. |
+| `SONORA_SOURCE_TOKEN` | *(empty)* | Bearer token sent to the external source. |
 
 `SONORA_LIBRARY_HOST_PATH` and `SONORA_CACHE_HOST_PATH` control the bind mounts of the bundled compose file. See [`deploy/.env.example`](deploy/.env.example).
 
@@ -187,9 +190,10 @@ Sonora is configured with **environment variables only**.
 
 ```mermaid
 flowchart LR
-    Library[("Music library<br/>read-only")]
-    Ingest["ingest<br/>watcher · ffprobe · fpcalc<br/>ebur128 · cover art"]
+    Library[("Music library<br/>read-only by default")]
+    Ingest["ingest<br/>priority queue · watcher<br/>ffprobe · fpcalc · ebur128"]
     External["iTunes · Deezer<br/>LRCLIB"]
+    Source["External source<br/>(optional, user-run)"]
     DB[("PostgreSQL")]
     Cache[("Cache<br/>covers · transcodes")]
     Subsonic["subsonic<br/>OpenSubsonic API"]
@@ -198,6 +202,8 @@ flowchart LR
 
     Library --> Ingest
     External -.-> Ingest
+    Source -.-> Subsonic
+    Source -.-> Library
     Ingest --> DB
     Ingest --> Cache
     DB --> Subsonic
@@ -214,6 +220,10 @@ A polling watcher scans the library every 30 seconds by default and ingests any 
 Polling is deliberate. `fsnotify` does not reliably see host-side changes through Docker Desktop or OrbStack bind mounts, which is how most people run Sonora.
 
 Artist photos are looked up in the background for every real track artist, including artists that were already in the library before photos existed. Photos stored by older versions are re-checked once and replaced, so a fuzzy match cannot persist. Each artist is queried once: a confirmed miss is recorded so it is not retried, while a failed lookup is retried on a later pass. Composite `album_artist` names are never queried. When several Deezer artists share a name, one of the artist's albums is searched first to pick the right one. Sonora stores the remote URL rather than downloading the image, and `getCoverArt` for an artist answers with a `302` redirect to Deezer's CDN.
+
+### External source
+
+When `SONORA_SOURCE_URL` is configured, Sonora queries that HTTP service during `search`, `search2` and `search3` and appends matching songs that are not already in your library (keeping each song's ID stable across import, and serving optional `cover_url` artwork immediately through `getCoverArt`). Playing or downloading an external song fetches it from your source, ensures valid audio container and tags (writing `faststart` for `.m4a` and using the source's cover when the audio carries none), saves it atomically into `/music`, and ingests it ahead of any queued background scan. Only admins and users with `uploadRole=true` see or trigger external imports. See [docs/external-source.md](docs/external-source.md) for the contract.
 
 ### Streaming
 
@@ -276,7 +286,7 @@ These endpoints return a normal Subsonic error envelope (code 0) with a one-line
 
 | Endpoints | Why |
 |---|---|
-| `getPodcasts`, `getNewestPodcasts`, `refreshPodcasts`, `createPodcastChannel`, `deletePodcastChannel`, `deletePodcastEpisode`, `downloadPodcastEpisode`, `getPodcastEpisode` | Sonora only manages the existing library and never downloads content. |
+| `getPodcasts`, `getNewestPodcasts`, `refreshPodcasts`, `createPodcastChannel`, `deletePodcastChannel`, `deletePodcastEpisode`, `downloadPodcastEpisode`, `getPodcastEpisode` | No podcast library. |
 | `jukeboxControl` | No server-side audio output. |
 | `getVideos`, `getVideoInfo`, `hls`, `getCaptions` | No video library. |
 
@@ -288,6 +298,7 @@ These endpoints return a normal Subsonic error envelope (code 0) with a one-line
 | `internal/config` | Environment configuration. |
 | `internal/deezer` | Deezer public API client with exact-name matching and response caching. |
 | `internal/ingest` | Watcher, `ffprobe`, fingerprinting, ReplayGain, cover art and artist photos. |
+| `internal/source` | External source client and importer. |
 | `internal/db` | Migrations and `sqlc`-generated queries. |
 | `internal/domain` | Core models. |
 | `internal/streaming` | Range handling, transcoding and the transcode cache. |
@@ -315,6 +326,7 @@ Database access uses [`sqlc`](https://sqlc.dev): hand-written SQL compiled into 
 - Synced lyrics from `.lrc` files and LRCLIB.
 - Per-user play history and a yearly listening summary (`getWrapped`).
 - 68 OpenSubsonic endpoints in XML and JSON (GET and `formPost`), covering browsing, search, lists, ratings, favorites, playlists, bookmarks, play queue, now playing, user management, internet radio, shares with a public page, chat, scan status and Deezer-backed artist/album info, verified against Feishin. Podcasts, jukebox and video answer a Subsonic error explaining why they are out of scope.
+- Optional external song source via a user-run HTTP contract (`SONORA_SOURCE_URL`), with instant cover art, priority ingestion queue, `uploadRole` permissions, and stream-level Ogg/Opus tag support.
 - Multi-arch images on `ghcr.io`, and CI running vet, lint and the full test suite against PostgreSQL.
 
 </details>

@@ -10,9 +10,7 @@ import (
 // clear protocol error lets clients hide the corresponding features instead
 // of treating the server as broken.
 var (
-	unsupportedPodcastHandler = unsupported(
-		"Sonora only manages the existing library and never downloads content",
-	)
+	unsupportedPodcastHandler = unsupported("no podcast library")
 	unsupportedJukeboxHandler = unsupported("no server-side audio output")
 	unsupportedVideoHandler   = unsupported("no video library")
 )

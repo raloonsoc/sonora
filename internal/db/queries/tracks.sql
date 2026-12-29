@@ -50,6 +50,13 @@ WHERE title ILIKE '%' || sqlc.arg(query)::text || '%'
 ORDER BY title, id
 LIMIT sqlc.arg(row_limit);
 
+-- name: ListTracksByLowerTitles :many
+SELECT tracks.id, tracks.title, tracks.duration_seconds, artists.name AS artist_name
+FROM tracks
+JOIN track_artists ON track_artists.track_id = tracks.id
+JOIN artists ON artists.id = track_artists.artist_id
+WHERE lower(tracks.title) = ANY(sqlc.arg(titles)::text[]);
+
 -- name: ListGenres :many
 SELECT genre, COUNT(*) AS song_count, COUNT(DISTINCT album_id) AS album_count
 FROM tracks
@@ -75,13 +82,13 @@ INSERT INTO tracks (
     title, album_id, artist_id, genre, track_number, disc_number,
     duration_seconds, path, format, replay_gain_track_db,
     bit_depth, sample_rate, channels, bit_rate, size_bytes, fingerprint,
-    file_mod_time
+    file_mod_time, id
 )
 VALUES (
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9, $10,
     $11, $12, $13, $14, $15, $16,
-    $17
+    $17, COALESCE(sqlc.narg(id)::uuid, gen_random_uuid())
 )
 ON CONFLICT (path) DO UPDATE SET
     title = EXCLUDED.title,

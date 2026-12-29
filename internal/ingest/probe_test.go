@@ -35,3 +35,15 @@ func TestProbeFilePath_MissingFile(t *testing.T) {
 		t.Fatal("expected error for missing file, got nil")
 	}
 }
+
+// Ogg containers keep their tags on the stream, where ffprobe reports them.
+func TestProbeFile_ReadsOggStreamTags(t *testing.T) {
+	path := encodeAudio(t, "opus", "-c:a", "libopus", "-metadata", "ARTIST=Someone")
+	result, err := probeFile(path)
+	if err != nil {
+		t.Fatalf("probeFile: %v", err)
+	}
+	if got := result.Format.Tags["artist"]; got != "Someone" {
+		t.Errorf("artist = %q, want %q", got, "Someone")
+	}
+}

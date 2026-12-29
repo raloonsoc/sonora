@@ -36,6 +36,10 @@ type Config struct {
 
 	ArtistImages bool
 	ExternalInfo bool
+
+	// SourceURL is the user's own external source. Empty disables imports.
+	SourceURL   string
+	SourceToken string
 }
 
 func getEnvOrDefault(key string, fallback string) string {
@@ -86,6 +90,8 @@ func Load() (Config, error) {
 		S3Bucket:           getEnvOrDefault("SONORA_S3_BUCKET", ""),
 		S3AccessKey:        getEnvOrDefault("SONORA_S3_ACCESS_KEY", ""),
 		S3SecretKey:        getEnvOrDefault("SONORA_S3_SECRET_KEY", ""),
+		SourceURL:          getEnvOrDefault("SONORA_SOURCE_URL", ""),
+		SourceToken:        getEnvOrDefault("SONORA_SOURCE_TOKEN", ""),
 	}
 
 	var err error

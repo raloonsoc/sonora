@@ -20,6 +20,7 @@ import (
 	"github.com/raloonsoc/sonora/internal/deezer"
 	"github.com/raloonsoc/sonora/internal/ingest"
 	"github.com/raloonsoc/sonora/internal/share"
+	"github.com/raloonsoc/sonora/internal/source"
 	"github.com/raloonsoc/sonora/internal/streaming"
 	"github.com/raloonsoc/sonora/internal/subsonic"
 )
@@ -83,26 +84,40 @@ func main() {
 		ScanTrigger:          scanTrigger,
 		PublicURL:            cfg.PublicURL,
 	}
+	ingestQueue := ingest.NewQueue()
+
+	var importer *source.Importer
+	if cfg.SourceURL != "" {
+		client, err := source.NewClient(cfg.SourceURL, cfg.SourceToken)
+		if err != nil {
+			slog.Error("invalid SONORA_SOURCE_URL", "error", err)
+			os.Exit(1)
+		}
+		importer, err = source.NewImporter(client, queries, cfg.LibraryPath, ingestQueue.Ingest)
+		if err != nil {
+			slog.Error("failed to set up the external source", "error", err)
+			os.Exit(1)
+		}
+		subsonicHandler.Importer = importer
+		go importer.Run(shutdownCtx)
+	}
 	mux := subsonic.NewRouter(subsonicHandler, handler)
 
-	processed := make(chan string)
-	go func() {
-		for path := range processed {
-			if err := ingest.ProcessFile(context.Background(), path, queries, cfg.CoverArtDir); err != nil {
-				var videoErr *ingest.VideoFileError
-				if errors.As(err, &videoErr) {
-					scanStatus.MarkVideoSkipped(videoErr.Path, videoErr.ModTime, videoErr.Size)
-					slog.Info("ingest: skipping video file", "path", path)
-					continue
-				}
-				slog.Error("ingest: processing file failed", "path", path, "error", err)
-			}
+	go ingestQueue.Run(context.Background(), func(path string) error {
+		err := ingest.ProcessFile(context.Background(), path, queries, cfg.CoverArtDir)
+		var videoErr *ingest.VideoFileError
+		if errors.As(err, &videoErr) {
+			scanStatus.MarkVideoSkipped(videoErr.Path, videoErr.ModTime, videoErr.Size)
+			slog.Info("ingest: skipping video file", "path", path)
+		} else if err != nil {
+			slog.Error("ingest: processing file failed", "path", path, "error", err)
 		}
-	}()
+		return err
+	})
 
 	interval := time.Duration(cfg.IngestPollIntervalSeconds) * time.Second
 	go func() {
-		if err := ingest.WatchLibrary(context.Background(), cfg.LibraryPath, interval, queries, processed, scanTrigger, scanStatus); err != nil {
+		if err := ingest.WatchLibrary(context.Background(), cfg.LibraryPath, interval, queries, ingestQueue.Scanned(), scanTrigger, scanStatus); err != nil {
 			slog.Error("ingest: watcher failed", "error", err)
 		}
 	}()
@@ -130,6 +145,11 @@ func main() {
 		for range ticker.C {
 			if err := streaming.CleanupExpiredCache(handler.TranscodeCacheDir, 30*24*time.Hour); err != nil {
 				slog.Error("streaming: cache cleanup failed", "error", err)
+			}
+			if importer != nil {
+				if err := importer.Cleanup(context.Background(), 30*24*time.Hour); err != nil {
+					slog.Error("source: cleaning up old search results failed", "error", err)
+				}
 			}
 		}
 	}()
